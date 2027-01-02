@@ -54,6 +54,8 @@ let pendingGoogleAuth = null;
 let speechProc = null;
 let speechStopping = false;
 
+const { getDesktopUpdateMode } = require('./updater-policy.cjs');
+
 let autoUpdater = null;
 try {
   ({ autoUpdater } = require('electron-updater'));
@@ -62,13 +64,20 @@ try {
 }
 
 const isPortableBuild = Boolean(process.env.PORTABLE_EXECUTABLE_FILE);
+const updateMode = getDesktopUpdateMode({
+  platform: process.platform,
+  isPortableBuild,
+  hasMacCodeSigning: false,
+});
+const usesManualReleaseCheck = updateMode === 'manual';
 let updateInitialized = false;
 let lastBroadcastPct = -1;
 let updateCheckTimer = null;
 
 const updateState = {
-  supported: Boolean(app.isPackaged && (isPortableBuild || autoUpdater)),
+  supported: Boolean(app.isPackaged && (usesManualReleaseCheck || autoUpdater)),
   platform: 'desktop',
+  updateMode,
   currentVersion: app.getVersion(),
   status: 'idle',
   latestVersion: '',
@@ -691,7 +700,7 @@ function broadcastUpdateState() {
   }
 }
 
-function checkPortableRelease(manual) {
+function checkManualRelease(manual) {
   if (manual) {
     updateState.status = 'checking';
     updateState.error = '';
@@ -728,7 +737,7 @@ function checkPortableRelease(manual) {
           const json = JSON.parse(body);
           const tag = String(json.tag_name || '').trim().replace(/^v/i, '');
           if (tag && compareSemver(tag, app.getVersion()) > 0) {
-            updateState.status = 'portable-available';
+            updateState.status = isPortableBuild ? 'portable-available' : 'manual-available';
             updateState.latestVersion = tag;
             updateState.releaseNotes = String(json.name || '').slice(0, 200);
             updateState.error = '';
@@ -770,8 +779,8 @@ function triggerUpdateCheck(manual) {
     }
     return;
   }
-  if (isPortableBuild) {
-    checkPortableRelease(Boolean(manual));
+  if (usesManualReleaseCheck) {
+    checkManualRelease(Boolean(manual));
     return;
   }
   if (!autoUpdater) return;
@@ -793,13 +802,13 @@ function triggerUpdateCheck(manual) {
 }
 
 function installPendingUpdate() {
-  if (updateState.status === 'downloaded' && autoUpdater && !isPortableBuild) {
+  if (updateState.status === 'downloaded' && autoUpdater && !usesManualReleaseCheck) {
     isQuitting = true;
     stopSseStreamWithoutClearingToken();
     autoUpdater.quitAndInstall(false, true);
     return;
   }
-  if (updateState.status === 'portable-available') {
+  if (updateState.status === 'portable-available' || updateState.status === 'manual-available') {
     shell.openExternal(`${WEB_ORIGIN}/download`).catch(() => {});
   }
 }
@@ -808,7 +817,7 @@ function initAutoUpdater() {
   if (updateInitialized || !app.isPackaged) return;
   updateInitialized = true;
 
-  if (!isPortableBuild && autoUpdater) {
+  if (!usesManualReleaseCheck && autoUpdater) {
     autoUpdater.autoDownload = true;
     autoUpdater.autoInstallOnAppQuit = true;
 

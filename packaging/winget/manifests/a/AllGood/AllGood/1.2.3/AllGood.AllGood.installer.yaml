@@ -1,0 +1,26 @@
+# yaml-language-server: $schema=https://aka.ms/winget-manifest.installer.1.6.0.schema.json
+# NOTE: InstallerSha256 below matches the LOCAL Windows x64 verification build of v1.2.3.
+# BEFORE submitting a PR to microsoft/winget-pkgs, replace InstallerSha256 with the final
+# CI-built AllGood-Windows-Setup.exe uppercase SHA-256 from the published v1.2.3 SHA256SUMS.txt.
+
+PackageIdentifier: AllGood.AllGood
+PackageVersion: 1.2.3
+InstallerLocale: en-US
+Platform:
+  - Windows.Desktop
+MinimumOSVersion: 10.0.0.0
+InstallerType: nullsoft
+Scope: user
+InstallModes:
+  - interactive
+  - silent
+InstallerSwitches:
+  Silent: /S
+  SilentWithProgress: /S
+UpgradeBehavior: install
+Installers:
+  - Architecture: x64
+    InstallerUrl: https://github.com/themechanicx/allgood/releases/download/v1.2.3/AllGood-Windows-Setup.exe
+    InstallerSha256: 5AE10A09D7D5B857F4D3531010BF426DA032B2F963868C6BC9EE2719FE875D9D
+ManifestType: installer
+ManifestVersion: 1.6.0

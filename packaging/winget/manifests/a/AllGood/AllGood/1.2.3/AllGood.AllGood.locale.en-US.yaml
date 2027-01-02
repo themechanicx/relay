@@ -1,0 +1,22 @@
+# yaml-language-server: $schema=https://aka.ms/winget-manifest.defaultLocale.1.6.0.schema.json
+
+PackageIdentifier: AllGood.AllGood
+PackageVersion: 1.2.3
+PackageLocale: en-US
+Publisher: AllGood
+PublisherUrl: https://allgood-chat.vercel.app
+PublisherSupportUrl: https://github.com/themechanicx/allgood/issues
+PackageName: AllGood
+PackageUrl: https://allgood-chat.vercel.app/download
+License: Proprietary
+LicenseUrl: https://allgood-chat.vercel.app/terms
+Copyright: Copyright (c) 2027 AllGood
+ShortDescription: Private cross-platform messaging and calling desktop client.
+Description: >-
+  AllGood Desktop Messenger provides real-time messaging, voice and video calls,
+  system tray notifications, and cross-device sync for Windows, macOS, and Linux.
+  Note: update License and LicenseUrl to the chosen SPDX identifier once a root
+  LICENSE file is added to themechanicx/allgood.
+ReleaseNotesUrl: https://github.com/themechanicx/allgood/releases/tag/v1.2.3
+ManifestType: defaultLocale
+ManifestVersion: 1.6.0

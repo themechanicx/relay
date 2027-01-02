@@ -13,6 +13,7 @@ export type NativeUpdateStatus =
   | 'downloaded'
   | 'up-to-date'
   | 'portable-available'
+  | 'manual-available'
   | 'error';
 
 export interface NativeUpdateState {
@@ -36,6 +37,7 @@ const VALID_STATUSES = new Set<string>([
   'downloaded',
   'up-to-date',
   'portable-available',
+  'manual-available',
   'error',
 ]);
 
@@ -102,7 +104,8 @@ export function NativeUpdateBanner() {
     state.status === 'available' ||
     state.status === 'downloading' ||
     state.status === 'downloaded' ||
-    state.status === 'portable-available';
+    state.status === 'portable-available' ||
+    state.status === 'manual-available';
 
   if (!visibleStatus) return null;
   if (state.latestVersion && dismissedVersion === state.latestVersion) return null;
@@ -128,14 +131,16 @@ export function NativeUpdateBanner() {
           : `allgood? ${versionLabel} downloaded and verified`
         : state.status === 'portable-available'
           ? `allgood? ${versionLabel} available — download updated portable build`
-          : `allgood? ${versionLabel} is available`;
+          : state.status === 'manual-available'
+            ? `allgood? ${versionLabel} available — download the updated installer`
+            : `allgood? ${versionLabel} is available`;
 
   const actionText =
     state.status === 'downloaded'
       ? isDesktop
         ? 'Restart & update'
         : 'Install now'
-      : state.status === 'portable-available'
+      : state.status === 'portable-available' || state.status === 'manual-available'
         ? 'Download'
         : 'Update';
 

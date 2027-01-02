@@ -1,12 +1,17 @@
 {
   "name": "allgood-desktop",
-  "version": "1.2.2",
-  "description": "allgood? Desktop Client (Windows, macOS, Linux)",
+  "version": "1.2.3",
+  "description": "AllGood Desktop Messenger (Windows, macOS, Linux)",
+  "author": {
+    "name": "AllGood",
+    "url": "https://allgood-chat.vercel.app"
+  },
   "main": "src/main.cjs",
   "private": true,
   "scripts": {
     "start": "electron .",
-    "check": "node --check src/main.cjs && node --check src/preload.cjs && node --check src/call-preload.cjs && node --check src/incoming-call.js",
+    "check": "node --check src/main.cjs && node --check src/preload.cjs && node --check src/call-preload.cjs && node --check src/incoming-call.js && node --check src/updater-policy.cjs",
+    "test": "node tests/updater-policy.test.cjs",
     "dist:win": "electron-builder --win --publish never",
     "dist:mac": "electron-builder --mac --publish never",
     "dist:linux": "electron-builder --linux --publish never"
@@ -18,6 +23,7 @@
   "build": {
     "appId": "com.relay.messenger",
     "productName": "AllGood",
+    "copyright": "Copyright © 2027 AllGood",
     "publish": [
       {
         "provider": "github",
@@ -59,7 +65,7 @@
         }
       ],
       "icon": "assets/icon.png",
-      "signAndEditExecutable": false
+      "signAndEditExecutable": true
     },
     "nsis": {
       "artifactName": "AllGood-Windows-Setup.exe",
