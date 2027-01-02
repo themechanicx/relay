@@ -67,7 +67,61 @@ jobs:
         working-directory: desktop
         run: npm run check && npm test
 
-      - name: Build ${{ matrix.artifact }}
+      - name: Build Windows (Authenticode-signed when WIN_CSC_LINK configured)
+        if: matrix.platform == 'windows'
+        shell: pwsh
+        working-directory: desktop
+        env:
+          WIN_CSC_LINK: ${{ secrets.WIN_CSC_LINK }}
+          WIN_CSC_KEY_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if (-not [string]::IsNullOrWhiteSpace($env:WIN_CSC_LINK)) {
+            if ([string]::IsNullOrWhiteSpace($env:WIN_CSC_KEY_PASSWORD)) {
+              Write-Error 'WIN_CSC_LINK is configured but WIN_CSC_KEY_PASSWORD is missing.'
+              exit 1
+            }
+            $env:CSC_IDENTITY_AUTO_DISCOVERY = 'true'
+            $env:CSC_LINK = $env:WIN_CSC_LINK
+            $env:CSC_KEY_PASSWORD = $env:WIN_CSC_KEY_PASSWORD
+          } else {
+            Write-Warning 'WIN_CSC_LINK not set; building unsigned Windows installers (explicitly labeled).'
+            $env:CSC_IDENTITY_AUTO_DISCOVERY = 'false'
+          }
+          npm run dist:win
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Verify Windows Authenticode signatures and PE metadata
+        if: matrix.platform == 'windows'
+        shell: pwsh
+        env:
+          WIN_CSC_LINK: ${{ secrets.WIN_CSC_LINK }}
+          WIN_EXPECTED_PUBLISHER: ${{ vars.WIN_EXPECTED_PUBLISHER }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          New-Item -ItemType Directory -Force -Path desktop/release-assets | Out-Null
+          $exes = @(
+            'desktop/dist/AllGood-Windows-Setup.exe',
+            'desktop/dist/AllGood-Windows-Portable.exe'
+          )
+          $args = @{
+            Paths = $exes
+            WriteStatusFile = 'desktop/release-assets/windows-signing-status.json'
+          }
+          if (-not [string]::IsNullOrWhiteSpace($env:WIN_CSC_LINK)) {
+            $args.RequireValid = $true
+            $args.RequireTimestamp = $true
+            if (-not [string]::IsNullOrWhiteSpace($env:WIN_EXPECTED_PUBLISHER)) {
+              $args.ExpectedPublisher = $env:WIN_EXPECTED_PUBLISHER
+            }
+          } else {
+            $args.AllowUnsignedDev = $true
+          }
+          & ./scripts/release/verify-windows-signature.ps1 @args
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Build ${{ matrix.artifact }} (macOS / Linux)
+        if: matrix.platform != 'windows'
         working-directory: desktop
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
@@ -77,7 +131,6 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          rm -rf desktop/release-assets
           mkdir -p desktop/release-assets
           ls -la desktop/dist/
           if [ "${{ matrix.platform }}" = "windows" ]; then
@@ -177,7 +230,7 @@ jobs:
           (cd desktop-staging && sha256sum -c SHA256SUMS-desktop.txt)
 
       - name: Attest build provenance
-        uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be # v2
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: |
             desktop-staging/AllGood-Windows-Setup.exe
@@ -188,15 +241,15 @@ jobs:
             desktop-staging/SHA256SUMS-desktop.txt
 
       - name: Install Cosign (keyless Sigstore OIDC)
-        uses: sigstore/cosign-installer@398d4b0eeef1380460a10c8013a76f728fb906ac # v3
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
 
       - name: Sign SHA256SUMS-desktop.txt with keyless Cosign
         shell: bash
         run: |
           set -euo pipefail
-          cosign sign-blob --yes \
+          cosign sign-blob desktop-staging/SHA256SUMS-desktop.txt \
             --bundle desktop-staging/SHA256SUMS-desktop.txt.sigstore.json \
-            desktop-staging/SHA256SUMS-desktop.txt
+            --yes
 
       - name: Publish without overwriting existing release assets
         shell: bash

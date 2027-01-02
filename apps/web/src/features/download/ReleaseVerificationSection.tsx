@@ -40,7 +40,12 @@ const VERIFICATION_COMMANDS = [
   {
     id: 'gh',
     label: 'GitHub Build Provenance (GitHub CLI)',
-    command: `gh attestation verify AllGood-Windows-Setup.exe -R ${GITHUB_REPO}`,
+    command: `gh attestation verify AllGood-Windows-Setup.exe -R ${GITHUB_REPO} --signer-workflow ${GITHUB_REPO}/.github/workflows/release.yml`,
+  },
+  {
+    id: 'cosign',
+    label: 'Cosign Keyless Signature (SHA256SUMS.txt)',
+    command: `cosign verify-blob SHA256SUMS.txt --bundle SHA256SUMS.txt.sigstore.json --certificate-oidc-issuer "https://token.actions.githubusercontent.com" --certificate-identity "https://github.com/${GITHUB_REPO}/.github/workflows/release.yml@refs/tags/v1.2.3"`,
   },
 ] as const;
 

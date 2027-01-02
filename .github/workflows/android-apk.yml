@@ -88,6 +88,8 @@ jobs:
         shell: bash
         env:
           BUILD_TYPE: ${{ steps.meta.outputs.build_type }}
+          VERSION_CODE: ${{ steps.meta.outputs.version_code }}
+          VERSION_NAME: ${{ steps.meta.outputs.version_name }}
           RELAY_KEYSTORE_B64: ${{ secrets.RELAY_KEYSTORE_B64 }}
           RELAY_KEYSTORE_PASSWORD: ${{ secrets.RELAY_KEYSTORE_PASSWORD }}
           RELAY_KEY_ALIAS: ${{ secrets.RELAY_KEY_ALIAS }}
@@ -97,6 +99,12 @@ jobs:
           if [ "$BUILD_TYPE" = "debug" ]; then
             (cd apps/android && gradle testDirectDebugUnitTest assembleDirectDebug --no-daemon)
             cp apps/android/app/build/outputs/apk/direct/debug/app-direct-debug.apk AllGood-Android.apk
+            node scripts/release/verify-android-apk.mjs \
+              --apk AllGood-Android.apk \
+              --allow-debug \
+              --expected-version-code "$VERSION_CODE" \
+              --expected-version-name "$VERSION_NAME" \
+              --forbid-permissions android.permission.SYSTEM_ALERT_WINDOW
           else
             if [ -z "$RELAY_KEYSTORE_B64" ] || [ -z "$RELAY_KEYSTORE_PASSWORD" ] || [ -z "$RELAY_KEY_ALIAS" ] || [ -z "$RELAY_KEY_PASSWORD" ]; then
               echo "::error::Missing required Android release signing secrets (RELAY_KEYSTORE_B64, RELAY_KEYSTORE_PASSWORD, RELAY_KEY_ALIAS, RELAY_KEY_PASSWORD). Silent debug fallback is disabled."
@@ -109,14 +117,13 @@ jobs:
             (cd apps/android && gradle testDirectDebugUnitTest assembleDirectRelease --no-daemon)
             cp apps/android/app/build/outputs/apk/direct/release/app-direct-release.apk AllGood-Android.apk
 
-            APKSIGNER=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -n 1)
-            if [ -z "$APKSIGNER" ]; then
-              echo "::error::apksigner not found in ANDROID_HOME/build-tools"
-              exit 1
-            fi
-            "$APKSIGNER" verify --verbose --print-certs AllGood-Android.apk | tee /tmp/apksigner-verify.txt
-            grep -q "Verified using v2 scheme (APK Signature Scheme v2): true" /tmp/apksigner-verify.txt
-            grep -q "Verified using v3 scheme (APK Signature Scheme v3): true" /tmp/apksigner-verify.txt
+            node scripts/release/verify-android-apk.mjs \
+              --apk AllGood-Android.apk \
+              --require-release-signature \
+              --expected-cert-sha256 "4c9f6d0667961a7ffcdce900bafa48ab6e8904e5cfd79bc37e283fa535c51ead" \
+              --expected-version-code "$VERSION_CODE" \
+              --expected-version-name "$VERSION_NAME" \
+              --forbid-permissions android.permission.SYSTEM_ALERT_WINDOW
           fi
           ls -lh AllGood-Android.apk
 
@@ -192,22 +199,22 @@ jobs:
           (cd release-android && sha256sum -c SHA256SUMS-android.txt)
 
       - name: Attest build provenance
-        uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be # v2
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: |
             release-android/AllGood-Android.apk
             release-android/SHA256SUMS-android.txt
 
       - name: Install Cosign (keyless Sigstore OIDC)
-        uses: sigstore/cosign-installer@398d4b0eeef1380460a10c8013a76f728fb906ac # v3
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
 
       - name: Sign SHA256SUMS-android.txt with keyless Cosign
         shell: bash
         run: |
           set -euo pipefail
-          cosign sign-blob --yes \
+          cosign sign-blob release-android/SHA256SUMS-android.txt \
             --bundle release-android/SHA256SUMS-android.txt.sigstore.json \
-            release-android/SHA256SUMS-android.txt
+            --yes
 
       - name: Publish without overwriting existing release assets
         shell: bash

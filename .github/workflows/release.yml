@@ -13,6 +13,10 @@ on:
 
 permissions: {}
 
+env:
+  EXPECTED_ANDROID_CERT_SHA256: '4c9f6d0667961a7ffcdce900bafa48ab6e8904e5cfd79bc37e283fa535c51ead'
+  EXPECTED_OIDC_ISSUER: 'https://token.actions.githubusercontent.com'
+
 jobs:
   validate-release:
     runs-on: ubuntu-latest
@@ -31,7 +35,7 @@ jobs:
         with:
           node-version: '22'
 
-      - name: Validate release tag, versions, and immutability
+      - name: Validate release tag, version parity, and immutability
         id: validate
         shell: bash
         env:
@@ -52,23 +56,34 @@ jobs:
             exit 1
           fi
 
+          VERSION="${TAG#v}"
           DESKTOP_VERSION=$(node -p "require('./desktop/package.json').version")
           ANDROID_VERSION_NAME=$(grep -E 'versionName\s*=' apps/android/app/build.gradle.kts | head -n 1 | sed -E 's/.*"([^"]+)".*/\1/')
           ANDROID_VERSION_CODE=$(grep -E 'versionCode\s*=' apps/android/app/build.gradle.kts | head -n 1 | sed -E 's/.*=\s*([0-9]+).*/\1/')
+          WEB_RELEASE_TAG=$(grep -E "export const RELEASE_TAG" apps/web/src/lib/downloads.ts | head -n 1 | sed -E "s/.*'([^']+)'.*/\1/")
+          WINGET_MANIFEST="packaging/winget/manifests/a/AllGood/AllGood/${VERSION}/AllGood.AllGood.yaml"
 
           if [ "v${DESKTOP_VERSION}" != "$TAG" ]; then
-            echo "::error::desktop/package.json version (v${DESKTOP_VERSION}) does not match release tag (${TAG})"
+            echo "::error::desktop/package.json version (v${DESKTOP_VERSION}) does not match ${TAG}"
             exit 1
           fi
           if [ "v${ANDROID_VERSION_NAME}" != "$TAG" ]; then
-            echo "::error::apps/android/app/build.gradle.kts versionName (v${ANDROID_VERSION_NAME}) does not match release tag (${TAG})"
+            echo "::error::apps/android/app/build.gradle.kts versionName (v${ANDROID_VERSION_NAME}) does not match ${TAG}"
+            exit 1
+          fi
+          if [ "$WEB_RELEASE_TAG" != "$TAG" ]; then
+            echo "::error::apps/web/src/lib/downloads.ts RELEASE_TAG (${WEB_RELEASE_TAG}) does not match ${TAG}"
+            exit 1
+          fi
+          if [ ! -f "$WINGET_MANIFEST" ]; then
+            echo "::error::Missing WinGet manifest: ${WINGET_MANIFEST}"
             exit 1
           fi
 
           if gh release view "$TAG" --json isDraft --jq '.isDraft' >/tmp/release_draft.txt 2>/dev/null; then
             IS_DRAFT=$(cat /tmp/release_draft.txt)
             if [ "$IS_DRAFT" != "true" ]; then
-              echo "::error::GitHub Release ${TAG} already exists and is published. Refusing to overwrite existing release assets."
+              echo "::error::GitHub Release ${TAG} already exists and is published. Refusing to overwrite."
               exit 1
             fi
           fi
@@ -108,17 +123,19 @@ jobs:
           GOOGLE_SERVICES_JSON_B64: ${{ secrets.GOOGLE_SERVICES_JSON_B64 }}
         run: echo "$GOOGLE_SERVICES_JSON_B64" | base64 -d > apps/android/app/google-services.json
 
-      - name: Build release-signed Direct APK (fail closed if keystore missing)
+      - name: Build and verify release-signed Direct APK (fail closed if keystore missing)
         shell: bash
         env:
           RELAY_KEYSTORE_B64: ${{ secrets.RELAY_KEYSTORE_B64 }}
           RELAY_KEYSTORE_PASSWORD: ${{ secrets.RELAY_KEYSTORE_PASSWORD }}
           RELAY_KEY_ALIAS: ${{ secrets.RELAY_KEY_ALIAS }}
           RELAY_KEY_PASSWORD: ${{ secrets.RELAY_KEY_PASSWORD }}
+          VERSION_CODE: ${{ needs.validate-release.outputs.version_code }}
+          VERSION_NAME: ${{ needs.validate-release.outputs.version_name }}
         run: |
           set -euo pipefail
           if [ -z "$RELAY_KEYSTORE_B64" ] || [ -z "$RELAY_KEYSTORE_PASSWORD" ] || [ -z "$RELAY_KEY_ALIAS" ] || [ -z "$RELAY_KEY_PASSWORD" ]; then
-            echo "::error::Missing required Android release signing secrets (RELAY_KEYSTORE_B64, RELAY_KEYSTORE_PASSWORD, RELAY_KEY_ALIAS, RELAY_KEY_PASSWORD). Refusing to fall back to debug signing."
+            echo "::error::Missing required Android release signing secrets. Debug fallback is disabled."
             exit 1
           fi
 
@@ -130,15 +147,13 @@ jobs:
           (cd apps/android && gradle testDirectDebugUnitTest assembleDirectRelease --no-daemon)
           cp apps/android/app/build/outputs/apk/direct/release/app-direct-release.apk AllGood-Android.apk
 
-          APKSIGNER=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -n 1)
-          if [ -z "$APKSIGNER" ]; then
-            echo "::error::apksigner not found in ANDROID_HOME/build-tools"
-            exit 1
-          fi
-          "$APKSIGNER" verify --verbose --print-certs AllGood-Android.apk | tee /tmp/apksigner-verify.txt
-          grep -q "Verified using v2 scheme (APK Signature Scheme v2): true" /tmp/apksigner-verify.txt
-          grep -q "Verified using v3 scheme (APK Signature Scheme v3): true" /tmp/apksigner-verify.txt
-          ls -lh AllGood-Android.apk
+          node scripts/release/verify-android-apk.mjs \
+            --apk AllGood-Android.apk \
+            --require-release-signature \
+            --expected-cert-sha256 "$EXPECTED_ANDROID_CERT_SHA256" \
+            --expected-version-code "$VERSION_CODE" \
+            --expected-version-name "$VERSION_NAME" \
+            --forbid-permissions android.permission.SYSTEM_ALERT_WINDOW
 
       - name: Cleanup temporary keystore
         if: always()
@@ -217,7 +232,61 @@ jobs:
         working-directory: desktop
         run: npm run check && npm test
 
-      - name: Build ${{ matrix.artifact }}
+      - name: Build Windows (Authenticode-signed when WIN_CSC_LINK configured)
+        if: matrix.platform == 'windows'
+        shell: pwsh
+        working-directory: desktop
+        env:
+          WIN_CSC_LINK: ${{ secrets.WIN_CSC_LINK }}
+          WIN_CSC_KEY_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if (-not [string]::IsNullOrWhiteSpace($env:WIN_CSC_LINK)) {
+            if ([string]::IsNullOrWhiteSpace($env:WIN_CSC_KEY_PASSWORD)) {
+              Write-Error 'WIN_CSC_LINK is configured but WIN_CSC_KEY_PASSWORD is missing.'
+              exit 1
+            }
+            $env:CSC_IDENTITY_AUTO_DISCOVERY = 'true'
+            $env:CSC_LINK = $env:WIN_CSC_LINK
+            $env:CSC_KEY_PASSWORD = $env:WIN_CSC_KEY_PASSWORD
+          } else {
+            Write-Warning 'WIN_CSC_LINK not set; building unsigned Windows installers (explicitly labeled).'
+            $env:CSC_IDENTITY_AUTO_DISCOVERY = 'false'
+          }
+          npm run dist:win
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Verify Windows Authenticode signatures and PE metadata
+        if: matrix.platform == 'windows'
+        shell: pwsh
+        env:
+          WIN_CSC_LINK: ${{ secrets.WIN_CSC_LINK }}
+          WIN_EXPECTED_PUBLISHER: ${{ vars.WIN_EXPECTED_PUBLISHER }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          New-Item -ItemType Directory -Force -Path desktop/release-assets | Out-Null
+          $exes = @(
+            'desktop/dist/AllGood-Windows-Setup.exe',
+            'desktop/dist/AllGood-Windows-Portable.exe'
+          )
+          $args = @{
+            Paths = $exes
+            WriteStatusFile = 'desktop/release-assets/windows-signing-status.json'
+          }
+          if (-not [string]::IsNullOrWhiteSpace($env:WIN_CSC_LINK)) {
+            $args.RequireValid = $true
+            $args.RequireTimestamp = $true
+            if (-not [string]::IsNullOrWhiteSpace($env:WIN_EXPECTED_PUBLISHER)) {
+              $args.ExpectedPublisher = $env:WIN_EXPECTED_PUBLISHER
+            }
+          } else {
+            $args.AllowUnsignedDev = $true
+          }
+          & ./scripts/release/verify-windows-signature.ps1 @args
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Build ${{ matrix.artifact }} (macOS / Linux)
+        if: matrix.platform != 'windows'
         working-directory: desktop
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
@@ -227,7 +296,6 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          rm -rf desktop/release-assets
           mkdir -p desktop/release-assets
           if [ "${{ matrix.platform }}" = "windows" ]; then
             test -s desktop/dist/AllGood-Windows-Setup.exe
@@ -257,11 +325,11 @@ jobs:
           if-no-files-found: error
           path: desktop/release-assets/*
 
-  attest-and-publish:
+  checksums-attest-and-sign:
     needs: [validate-release, build-android, build-desktop]
     runs-on: ubuntu-latest
     permissions:
-      contents: write
+      contents: read
       id-token: write
       attestations: write
     steps:
@@ -273,14 +341,14 @@ jobs:
         with:
           node-version: '22'
 
-      - name: Download all release artifacts
+      - name: Download all signed/staged release artifacts
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           path: release-staging
           pattern: release-*
           merge-multiple: true
 
-      - name: Generate and verify unified SHA256SUMS.txt
+      - name: Generate and verify unified SHA256SUMS.txt (after all signing steps)
         shell: bash
         run: |
           set -euo pipefail
@@ -292,8 +360,8 @@ jobs:
           (cd release-staging && sha256sum -c SHA256SUMS.txt)
           cat release-staging/SHA256SUMS.txt
 
-      - name: Attest build provenance for release binaries and checksums
-        uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be # v2
+      - name: Attest build provenance for all canonical binaries and SHA256SUMS.txt
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: |
             release-staging/AllGood-Android.apk
@@ -305,20 +373,91 @@ jobs:
             release-staging/SHA256SUMS.txt
 
       - name: Install Cosign (keyless Sigstore OIDC)
-        uses: sigstore/cosign-installer@398d4b0eeef1380460a10c8013a76f728fb906ac # v3
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
 
-      - name: Sign and verify SHA256SUMS.txt with keyless Cosign
+      - name: Sign SHA256SUMS.txt with keyless Cosign OIDC
         shell: bash
         run: |
           set -euo pipefail
-          cosign sign-blob --yes \
+          cosign sign-blob release-staging/SHA256SUMS.txt \
             --bundle release-staging/SHA256SUMS.txt.sigstore.json \
-            release-staging/SHA256SUMS.txt
-          cosign verify-blob \
-            --bundle release-staging/SHA256SUMS.txt.sigstore.json \
-            --certificate-oidc-issuer https://token.actions.githubusercontent.com \
-            --certificate-identity-regexp '^https://github\.com/themechanicx/allgood/\.github/workflows/release\.yml@refs/(tags/v|heads/)' \
-            release-staging/SHA256SUMS.txt
+            --yes
+
+      - name: Upload finalized release bundle
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: finalized-release-bundle
+          if-no-files-found: error
+          path: release-staging/*
+
+  verify-release-bundle:
+    needs: [validate-release, checksums-attest-and-sign]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      attestations: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '22'
+
+      - name: Download finalized release bundle
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: finalized-release-bundle
+          path: release-bundle
+
+      - name: Install Cosign (keyless Sigstore OIDC)
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+
+      - name: Verify checksums, Cosign identity, and GitHub build provenance
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_TAG: ${{ needs.validate-release.outputs.release_tag }}
+          WORKFLOW_REF: ${{ github.ref }}
+        run: |
+          set -euo pipefail
+          node scripts/release/generate-checksums.mjs \
+            --dir release-bundle \
+            --out release-bundle/SHA256SUMS.txt \
+            --verify
+          (cd release-bundle && sha256sum -c SHA256SUMS.txt)
+
+          EXPECTED_IDENTITY="https://github.com/themechanicx/allgood/.github/workflows/release.yml@${WORKFLOW_REF}"
+          cosign verify-blob release-bundle/SHA256SUMS.txt \
+            --bundle release-bundle/SHA256SUMS.txt.sigstore.json \
+            --certificate-oidc-issuer "$EXPECTED_OIDC_ISSUER" \
+            --certificate-identity "$EXPECTED_IDENTITY"
+
+          for artifact in \
+            AllGood-Android.apk \
+            AllGood-Windows-Setup.exe \
+            AllGood-Windows-Portable.exe \
+            AllGood-Linux.AppImage \
+            AllGood-macOS.dmg \
+            AllGood-macOS.zip \
+            SHA256SUMS.txt; do
+            gh attestation verify "release-bundle/${artifact}" \
+              -R themechanicx/allgood \
+              --signer-workflow themechanicx/allgood/.github/workflows/release.yml
+          done
+
+  publish-release:
+    needs: [validate-release, verify-release-bundle]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download verified release bundle
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: finalized-release-bundle
+          path: release-publish
 
       - name: Publish immutable GitHub Release ${{ needs.validate-release.outputs.release_tag }}
         shell: bash
@@ -331,7 +470,7 @@ jobs:
             echo "::error::GitHub Release ${RELEASE_TAG} already exists. Refusing to overwrite existing release assets."
             exit 1
           fi
-          gh release create "$RELEASE_TAG" release-staging/* \
+          gh release create "$RELEASE_TAG" release-publish/* \
             --title "allgood? ${RELEASE_TAG}" \
-            --notes "Official allgood? ${RELEASE_TAG} release with unified SHA256SUMS.txt, keyless Sigstore Cosign bundle, and GitHub Actions build provenance attestations. Verify binaries with: gh attestation verify <file> -R themechanicx/allgood" \
+            --notes "Official allgood? ${RELEASE_TAG} release with unified SHA256SUMS.txt, keyless Sigstore Cosign bundle, and GitHub Actions build provenance attestations. Verify binaries with: gh attestation verify <file> -R themechanicx/allgood --signer-workflow themechanicx/allgood/.github/workflows/release.yml" \
             --latest

@@ -13,6 +13,11 @@ export const CANONICAL_RELEASE_FILES = [
   'AllGood-macOS.zip',
 ] as const;
 
+export const CANONICAL_MANIFEST_FILES = [
+  'SHA256SUMS.txt',
+  'SHA256SUMS.txt.sigstore.json',
+] as const;
+
 export type CanonicalReleaseFile = (typeof CANONICAL_RELEASE_FILES)[number];
 
 export const DOWNLOAD_LINKS = {
