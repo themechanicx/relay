@@ -4,29 +4,30 @@ import { ArrowLeft, Laptop, Shield, Smartphone } from 'lucide-react';
 import { BrandMark } from '@/components/BrandMark';
 import { ThemeToggle } from '@/components/ThemeToggle';
 import { DownloadSection } from '@/features/download/DownloadSection';
+import { ReleaseVerificationSection } from '@/features/download/ReleaseVerificationSection';
 import { RELEASE_TAG } from '@/lib/downloads';
 
 export const metadata: Metadata = {
-  title: 'Download allgood? — Desktop & Android',
+  title: 'Download allgood? — Web App, Desktop & Android',
   description:
-    'Download allgood? directly for Windows, macOS, Linux, and Android. Sign in with the same account across every device.',
+    'Install the allgood? Web App (PWA) or download direct builds for Windows, Linux, macOS, and Android with checksum verification.',
 };
 
 const installSteps = [
   {
     icon: Laptop,
-    title: 'Windows & Desktop',
-    body: 'Run AllGood-Windows-Setup.exe (or use the portable build with zero install). If Windows SmartScreen appears for the unsigned installer, click "More info" and then "Run anyway".',
+    title: 'Windows & Linux',
+    body: 'Download the Windows installer or portable build (unsigned — verify SHA-256 first; SmartScreen warnings may appear until code-signed). On Linux, verify the AppImage against SHA256SUMS.txt and mark it executable.',
   },
   {
     icon: Smartphone,
-    title: 'Android APK',
-    body: 'Open AllGood-Android.apk on your phone and allow "Install unknown apps" for your browser when prompted. Existing users can update in place without deleting chats.',
+    title: 'Android APK & macOS',
+    body: 'Android APKs are self-signed with the consistent release key; allow "Install unknown apps" for your browser only after verifying the download. macOS builds are unsigned and not notarized — the AllGood Web App (PWA) is recommended on macOS.',
   },
   {
     icon: Shield,
     title: 'Sign In Once Everywhere',
-    body: 'Use the exact same email address or phone number on both PC and mobile. Conversations, contacts, and calls stay synced automatically in real time.',
+    body: 'Use the exact same email address or phone number on PC, web, and mobile. Conversations, contacts, and calls stay synced automatically in real time.',
   },
 ] as const;
 
@@ -67,17 +68,20 @@ export default function DownloadPage() {
       <main className="mx-auto flex w-full max-w-5xl flex-1 flex-col pr-[max(1.25rem,env(safe-area-inset-right))] pl-[max(1.25rem,env(safe-area-inset-left))] py-14 sm:py-20">
         <div className="mx-auto mb-10 flex max-w-2xl flex-col items-center text-center">
           <span className="inline-flex items-center rounded-full border border-border bg-card px-3 py-1 font-mono text-[11px] font-medium text-muted-foreground">
-            Direct Release · {RELEASE_TAG}
+            Direct Release Target · {RELEASE_TAG}
           </span>
           <h1 className="mt-5 text-balance text-3xl font-semibold tracking-tight text-foreground sm:text-5xl">
             Download allgood?
           </h1>
           <p className="mt-3 text-balance text-sm leading-relaxed text-muted-foreground sm:text-base">
-            Direct downloads for desktop and Android — no hidden build menus or app store gates.
+            Install the HTTPS Web App (PWA) directly or download native binaries with transparent
+            signing status and checksum verification.
           </p>
         </div>
 
         <DownloadSection />
+
+        <ReleaseVerificationSection />
 
         <section aria-labelledby="install-guide-heading" className="mt-14 border-t border-border/70 pt-12">
           <h2
