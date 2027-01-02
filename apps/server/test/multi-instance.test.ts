@@ -1,6 +1,6 @@
 import crypto from 'node:crypto';
 import http from 'node:http';
-import { AddressInfo } from 'node:net';
+import net, { type AddressInfo } from 'node:net';
 import RedisMock from 'ioredis-mock';
 import { MongoMemoryServer } from 'mongodb-memory-server';
 import pino from 'pino';
@@ -590,5 +590,137 @@ describe('Multi-instance horizontal scaling, chaos recovery, and security verifi
       },
     };
     expect(await acquireRedisLease(brokenRedis as never, 'sweep:chaos', 1000)).toBe(false);
+  });
+
+  it('connects statelessly via WebSocket-only transport through a non-sticky round-robin load balancer across two replicas with zero Session ID unknown errors (C-4)', async () => {
+    const targets = [
+      { port: (nodeA.httpServer.address() as AddressInfo).port, name: 'A' },
+      { port: (nodeB.httpServer.address() as AddressInfo).port, name: 'B' },
+    ];
+    let rrHttp = 0;
+    let rrWs = 0;
+    const hitReplicas = new Set<string>();
+    const pollingErrors: Array<{ status: number; body: string }> = [];
+
+    const lbServer = http.createServer((req, res) => {
+      const target = targets[rrHttp++ % targets.length]!;
+      hitReplicas.add(`http:${target.name}`);
+      const proxyReq = http.request(
+        {
+          hostname: '127.0.0.1',
+          port: target.port,
+          path: req.url,
+          method: req.method,
+          headers: req.headers,
+        },
+        (proxyRes) => {
+          const chunks: Buffer[] = [];
+          proxyRes.on('data', (c: Buffer) => chunks.push(c));
+          proxyRes.on('end', () => {
+            const bodyBuf = Buffer.concat(chunks);
+            if ((proxyRes.statusCode ?? 200) >= 400 && (req.url ?? '').includes('transport=polling')) {
+              pollingErrors.push({ status: proxyRes.statusCode ?? 0, body: bodyBuf.toString('utf8') });
+            }
+            res.writeHead(proxyRes.statusCode ?? 502, proxyRes.headers);
+            res.end(bodyBuf);
+          });
+        },
+      );
+      proxyReq.on('error', () => {
+        if (!res.headersSent) res.writeHead(502);
+        res.end('Bad Gateway');
+      });
+      req.pipe(proxyReq);
+    });
+
+    lbServer.on('upgrade', (req, clientSocket, head) => {
+      const target = targets[rrWs++ % targets.length]!;
+      hitReplicas.add(`ws:${target.name}`);
+      const upstream = net.connect(target.port, '127.0.0.1', () => {
+        const headerLines = [`${req.method} ${req.url} HTTP/${req.httpVersion}`];
+        for (let i = 0; i < req.rawHeaders.length; i += 2) {
+          headerLines.push(`${req.rawHeaders[i]}: ${req.rawHeaders[i + 1]}`);
+        }
+        upstream.write(`${headerLines.join('\r\n')}\r\n\r\n`);
+        if (head.length > 0) upstream.write(head);
+        upstream.pipe(clientSocket);
+        clientSocket.pipe(upstream);
+      });
+      upstream.on('error', () => clientSocket.destroy());
+      clientSocket.on('error', () => upstream.destroy());
+    });
+
+    await new Promise<void>((resolve) => lbServer.listen(0, '127.0.0.1', () => resolve()));
+    const lbUrl = `http://127.0.0.1:${(lbServer.address() as AddressInfo).port}`;
+    const lbSockets: ClientSocket[] = [];
+
+    try {
+      const run = `${Date.now().toString(36)}-lb`;
+      const alice = await signup(lbUrl, `lb-alice-${run}@example.test`, 'LB Alice');
+      const bob = await signup(lbUrl, `lb-bob-${run}@example.test`, 'LB Bob');
+      const convRes = await request(lbUrl)
+        .post('/api/conversations/direct')
+        .set('Authorization', `Bearer ${alice.token}`)
+        .send({ userId: bob.user.id });
+      expect([200, 201]).toContain(convRes.status);
+      const convId = convRes.body.id as string;
+
+      // 1. Confirm non-sticky LB breaks HTTP long-polling with 400 "Session ID unknown".
+      const openPoll = await request(lbUrl).get('/socket.io/?EIO=4&transport=polling');
+      expect(openPoll.status).toBe(200);
+      const sidMatch = /"sid":"([^"]+)"/.exec(openPoll.text);
+      expect(sidMatch?.[1]).toBeTruthy();
+      const followUpPoll = await request(lbUrl).get(
+        `/socket.io/?EIO=4&transport=polling&sid=${encodeURIComponent(sidMatch![1]!)}`,
+      );
+      expect(followUpPoll.status).toBe(400);
+      expect(followUpPoll.text).toContain('Session ID unknown');
+      expect(pollingErrors.length).toBeGreaterThanOrEqual(1);
+
+      // 2. Connect 6 WebSocket-only clients through the same non-sticky LB -> 100% succeed across BOTH replicas.
+      const wsErrors: string[] = [];
+      for (let i = 0; i < 6; i += 1) {
+        const token = i % 2 === 0 ? alice.token : bob.token;
+        const sock = ioClient(lbUrl, {
+          auth: { token },
+          transports: ['websocket'],
+          upgrade: false,
+          reconnection: false,
+        });
+        sock.on('connect_error', (err) => wsErrors.push(err.message));
+        lbSockets.push(sock);
+        await new Promise<void>((resolve, reject) => {
+          const timer = setTimeout(() => reject(new Error(`WS LB client ${i} timeout`)), 5_000);
+          sock.once('connect', () => {
+            clearTimeout(timer);
+            resolve();
+          });
+          sock.once('connect_error', (err) => {
+            clearTimeout(timer);
+            reject(err);
+          });
+        });
+      }
+      expect(wsErrors).toEqual([]);
+      expect(hitReplicas.has('ws:A')).toBe(true);
+      expect(hitReplicas.has('ws:B')).toBe(true);
+
+      // 3. Cross-replica messaging works cleanly through the non-sticky LB.
+      const sockAliceOnA = lbSockets[0]!;
+      const sockBobOnB = lbSockets[1]!;
+      const receivedP = waitForEvent<{ text: string }>(sockBobOnB, 'message:new');
+      const ack = await new Promise<{ ok: boolean }>((resolve) => {
+        sockAliceOnA.emit(
+          'message:send',
+          { conversationId: convId, clientId: crypto.randomUUID(), text: 'stateless-lb-ok' },
+          resolve,
+        );
+      });
+      expect(ack.ok).toBe(true);
+      expect((await receivedP).text).toBe('stateless-lb-ok');
+    } finally {
+      for (const s of lbSockets) s.disconnect();
+      await new Promise<void>((resolve) => lbServer.close(() => resolve()));
+    }
   });
 });

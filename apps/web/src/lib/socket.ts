@@ -30,6 +30,8 @@ export function getSocket(): ChatSocket {
   let retriedUnauthorized = false;
 
   const socket: ChatSocket = io(resolveSocketUrl(), {
+    transports: ['websocket'],
+    upgrade: false,
     withCredentials: true,
     autoConnect: true,
     reconnection: true,

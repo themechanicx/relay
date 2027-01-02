@@ -22,6 +22,7 @@ services:
       - key: DEMO_BOT_ENABLED
         value: 'false'
       # 1 proxy hop for direct Render HTTPS ingress; set to 2 if fronted by Vercel rewrites.
+      # Clients enforce `transports: ['websocket']` (apps/web/src/lib/socket.ts) — no sticky cookies required.
       - key: TRUST_PROXY
         value: '1'
       # Expand libuv C++ threadpool for concurrent off-main-thread crypto.scrypt auth + DNS/TLS I/O.

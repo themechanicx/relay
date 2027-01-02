@@ -20,7 +20,7 @@ const cspDirectives = [
   "img-src 'self' data: blob: https:",
   "media-src 'self' data: blob: https:",
   "font-src 'self' data:",
-  `connect-src 'self' https://relay-server-dq37.onrender.com wss://relay-server-dq37.onrender.com https://accounts.google.com https: data: blob:${
+  `connect-src 'self' https://relay-server-dq37.onrender.com wss://relay-server-dq37.onrender.com https://accounts.google.com https: wss: data: blob:${
     allowLocalOrigins ? ' http://localhost:* ws://localhost:* http://127.0.0.1:* ws://127.0.0.1:*' : ''
   }`,
   "frame-src 'self' https://accounts.google.com blob: https:",

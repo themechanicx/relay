@@ -15,8 +15,8 @@
 #     Infrastructure requirements for Stage B:
 #       - Redis (Upstash/Render Key Value) with persistent pub/sub connections enabled.
 #       - MongoDB Atlas M10+ with continuous backups and connection pool headroom (maxPoolSize=25/replica).
-#       - Enable session affinity (sticky cookies) only if HTTP long-polling fallback is used; WebSocket
-#         transport (`transports: ['websocket']`) works statelessly across replicas with zero stickiness.
+#       - Web/Android/Desktop clients enforce `transports: ['websocket']` (`apps/web/src/lib/socket.ts`),
+#         working statelessly across replicas with zero sticky-cookie requirement.
 #       - Keep `healthCheckPath: /api/health` for liveness and monitor `/api/health/ready` externally.
 #   See docs/SCALING_AND_OPERATIONS.md for full deployment, backup/recovery, and cost analysis.
 services:
