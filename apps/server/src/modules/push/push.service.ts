@@ -216,7 +216,7 @@ export function createPushService(config: PushConfig): PushService {
 
   if (redis && typeof redis.duplicate === 'function') {
     try {
-      subClient = redis.duplicate();
+      subClient = redis.duplicate({ enableReadyCheck: false });
       const subscribeChannel = () => {
         if (closed || !subClient) return;
         void subClient.subscribe(NATIVE_PUSH_CHANNEL).catch((err: unknown) => {

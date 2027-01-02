@@ -116,7 +116,9 @@ export async function startServer(deps: StartServerDeps = {}): Promise<{
     mongoUrl = config.MONGO_URL!;
     redis = createRedisClient(config.REDIS_URL!);
     pubClient = redis.duplicate();
-    subClient = redis.duplicate();
+    // Disable readyCheck (INFO) on subscriber-mode connections to prevent
+    // "Connection in subscriber mode, only subscriber commands may be used" crashes on fast Linux RTT.
+    subClient = redis.duplicate({ enableReadyCheck: false });
     pubClient.on('error', (err) => {
       logger.error({ err }, 'Redis pub client error');
     });
