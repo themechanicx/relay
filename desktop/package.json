@@ -65,7 +65,13 @@
         }
       ],
       "icon": "assets/icon.png",
-      "signAndEditExecutable": true
+      "signAndEditExecutable": true,
+      "signtoolOptions": {
+        "signingHashAlgorithms": [
+          "sha256"
+        ],
+        "rfc3161TimeStampServer": "http://timestamp.digicert.com"
+      }
     },
     "nsis": {
       "artifactName": "AllGood-Windows-Setup.exe",
