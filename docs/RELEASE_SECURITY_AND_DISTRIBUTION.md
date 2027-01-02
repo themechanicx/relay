@@ -1,163 +1,110 @@
 # AllGood v1.2.3 — Release Security & Zero-Cost Distribution Guide
 
-This runbook documents the ₹0 cross-platform download security hardening implemented for **allgood?** (`themechanicx/allgood`). No paid code-signing certificates, Apple Developer accounts, or hosted build services are required.
+This runbook documents the ₹0 cross-platform release security architecture implemented for **allgood?** (`themechanicx/allgood`). No paid certificates, subscriptions, or hosted services are required to run this pipeline.
 
-> **Important status note:** All `v1.2.3` workflow hardenings live locally until committed, pushed, and tagged by the repository owner. GitHub Actions build provenance attestations (`gh attestation verify`) and keyless Sigstore Cosign bundles (`SHA256SUMS.txt.sigstore.json`) are **not live** on the existing `v1.2.2` release and will only become verifiable after a GitHub Actions run executes `.github/workflows/release.yml` for a new tag (e.g., `v1.2.3`).
-
----
-
-## Track A — Cryptographic Integrity & Release Pipeline
-
-### Unified `SHA256SUMS.txt`
-- Generated deterministically by [`scripts/release/generate-checksums.mjs`](../scripts/release/generate-checksums.mjs).
-- Covers all 6 canonical binaries:
-  - `AllGood-Android.apk`
-  - `AllGood-Windows-Setup.exe`
-  - `AllGood-Windows-Portable.exe`
-  - `AllGood-Linux.AppImage`
-  - `AllGood-macOS.dmg`
-  - `AllGood-macOS.zip`
-- Refuses to write a checksum for any missing or 0-byte artifact, writes standard GNU format (`<sha256>  <filename>\n`), and immediately self-verifies before exiting 0.
-- The CI release job also runs `sha256sum -c SHA256SUMS.txt` before attestation and publication.
-
-### GitHub Build Provenance Attestations
-- `.github/workflows/release.yml`, `.github/workflows/android-apk.yml`, and `.github/workflows/desktop-app.yml` use `actions/attest-build-provenance` pinned to full commit SHA with least-privilege job permissions:
-  - `id-token: write`
-  - `attestations: write`
-  - `contents: write` only on the publish job (`contents: read` on all build/validation jobs).
-- Once a release is published by `.github/workflows/release.yml`, users can verify provenance via GitHub CLI:
-  ```bash
-  gh attestation verify AllGood-Windows-Setup.exe -R themechanicx/allgood
-  gh attestation verify AllGood-Android.apk -R themechanicx/allgood
-  gh attestation verify AllGood-Linux.AppImage -R themechanicx/allgood
-  ```
-
-### Keyless Sigstore Cosign Signing
-- `.github/workflows/release.yml` signs `SHA256SUMS.txt` using free GitHub OIDC keyless Sigstore Cosign (zero long-lived private keys stored in GitHub Secrets):
-  ```bash
-  cosign verify-blob \
-    --bundle SHA256SUMS.txt.sigstore.json \
-    --certificate-oidc-issuer https://token.actions.githubusercontent.com \
-    --certificate-identity-regexp '^https://github\.com/themechanicx/allgood/\.github/workflows/release\.yml@refs/(tags/v|heads/)' \
-    SHA256SUMS.txt
-  ```
-
-### CI Hardening Summary
-- All GitHub Actions (`uses:`) across `ci.yml`, `android-apk.yml`, `desktop-app.yml`, and `release.yml` are pinned to verified 40-character commit SHAs.
-- Desktop CI aligned to Node 22.
-- Top-level `permissions: {}` on release workflows with per-job least privilege.
-- Silent Android debug-sign fallback removed: release builds fail closed if any of `RELAY_KEYSTORE_B64`, `RELAY_KEYSTORE_PASSWORD`, `RELAY_KEY_ALIAS`, or `RELAY_KEY_PASSWORD` is missing.
-- Ordinary pushes to `main` build and verify artifacts only; release creation is restricted to authorized `vMAJOR.MINOR.PATCH` tags (or explicit `workflow_dispatch` with non-clobbering asset checks).
-- Existing published releases are immutable in CI (refuses to overwrite existing tags or assets).
+> **Important status note:** All `v1.2.3` workflow upgrades, signing verifiers, license compliance artifacts, and security tests are implemented locally on `main`. Live GitHub Actions build provenance attestations (`gh attestation verify`) and keyless Sigstore Cosign bundles (`SHA256SUMS.txt.sigstore.json`) will only be produced and become verifiable after the repository owner pushes and tags `v1.2.3` to execute `.github/workflows/release.yml`.
 
 ---
 
-## Track B — Android Security & Alternative Distribution
+## Status Matrix
 
-### Signing & Key Continuity (Do Not Replace)
-- Existing live `v1.2.2` release signing certificate SHA-256:
-  `4c9f6d0667961a7ffcdce900bafa48ab6e8904e5cfd79bc37e283fa535c51ead`
-- `apps/android/app/build.gradle.kts` preserves the exact same `RELAY_KEYSTORE_*` GitHub Secrets and enables **APK Signature Scheme v2 + v3** (`enableV1Signing = false`, `enableV2Signing = true`, `enableV3Signing = true`), which is upgrade-compatible with existing `v1.2.2` installs on Android 8+ (`minSdk = 26`).
-- Permissions minimized: removed unused `SYSTEM_ALERT_WINDOW`, removed automatic first-launch `REQUEST_IGNORE_BATTERY_OPTIMIZATIONS` prompt (moved to user-initiated Settings → Fix permissions).
-- R8 minification & resource shrinking enabled (`isMinifyEnabled = true`, `isShrinkResources = true`) with explicit keep rules in `apps/android/app/proguard-rules.pro` for `@JavascriptInterface`, `MainActivity$RelayJsBridge`, manifest components, `androidx.webkit`, and Firebase Messaging.
-- Legacy `themechanicx/relay` updater allowlist removed from `AppUpdater.kt` and `apps/web/src/app/app-version/route.ts`.
+| Area | Status | Notes |
+| --- | --- | --- |
+| Windows PE metadata & SHA-256 Authenticode config (`signtoolOptions`) | **CI-READY / OWNER-DEPENDENT** | Configured in `desktop/package.json` + `verify-windows-signature.ps1`; requires `WIN_CSC_LINK` & `WIN_CSC_KEY_PASSWORD` certificate secret (no free public-trust Authenticode cert without SignPath OSS approval). |
+| Android APK release signing (v2 + v3, key continuity, R8, no debug fallback) | **CI-READY** | Existing keystore (`4c9f6d06...`) preserved in GitHub Secrets; `verify-android-apk.mjs` verifies v2+v3, cert SHA-256, version, and forbidden permissions. |
+| Unified `SHA256SUMS.txt` & `verify-release-integrity.mjs` | **COMPLETE** | Implemented and tested locally (rejects missing, zero-byte, and tampered artifacts). |
+| GitHub Artifact Provenance (`actions/attest-build-provenance@v4.2.2`) | **CI-READY** | Pinned to SHA `4d101475d8b20a2381f78447822ac1eab6504dd8`, least-privilege permissions, separate verification job. Actual attestation generated only during real CI tag run. |
+| Keyless Cosign OIDC (`sigstore/cosign-installer@v4.1.4`) | **CI-READY** | Pinned to SHA `881c63bd87e38389154debd8331404ce7ca8a3ab`, signs `SHA256SUMS.txt` -> `SHA256SUMS.txt.sigstore.json`, verified in separate job against exact workflow & tag ref identity. |
+| WinGet hash sync script & stale-hash guard | **COMPLETE** | `sync-winget-manifest.mjs` + `winget validate` pass; final `InstallerSha256` awaits published `v1.2.3` CI release. |
+| Root `LICENSE` draft & `THIRD_PARTY_NOTICES.md` | **OWNER-DEPENDENT** | Actual dependency inventory generated (`docs/compliance/license-inventory.json`); proprietary `LICENSE` draft awaits copyright owner legal name confirmation (or explicit OSI license choice). |
+| Automated release-security test suite | **COMPLETE** | `pnpm test:release-security` covers Cosign policy, Sigstore bundle schema, SHA pinning, checksums, Android verifier, Windows verifier, WinGet guard, license inventory, and version parity. |
 
-### Obtainium Configuration (Ready to Import)
-Users can track GitHub Releases directly in Obtainium with the following config:
-```json
-{
-  "id": "com.relay.messenger",
-  "url": "https://github.com/themechanicx/allgood",
-  "author": "themechanicx",
-  "name": "allgood?",
-  "preferredApkIndex": 0,
-  "additionalSettings": "{\"apkFilterRegEx\":\"AllGood-Android\\\\.apk\",\"includePrereleases\":false,\"verifyLatestTag\":false}"
-}
+---
+
+## Release Pipeline Topology (`.github/workflows/release.yml`)
+
+Six strictly separated jobs with top-level `permissions: {}`:
+
+1. **`validate-release`** (`contents: read`): verifies `vMAJOR.MINOR.PATCH` tag, parity across `desktop/package.json`, `apps/android/app/build.gradle.kts`, `apps/web/src/lib/downloads.ts`, and `packaging/winget/.../AllGood.AllGood.yaml`, and blocks overwriting any published GitHub Release.
+2. **`build-android`** (`contents: read`): fails closed if `RELAY_KEYSTORE_*` secrets are missing (zero debug fallback), runs unit tests + R8 release build, cleans keystore with `trap` + `if: always()`, and executes `scripts/release/verify-android-apk.mjs --require-release-signature --expected-cert-sha256 4c9f6d06...`.
+3. **`build-desktop`** (`contents: read`): matrix across `windows-latest`, `macos-latest`, `ubuntu-latest` on Node 22. On Windows:
+   - If `WIN_CSC_LINK` is set, requires `WIN_CSC_KEY_PASSWORD`, signs both `AllGood-Windows-Setup.exe` and `AllGood-Windows-Portable.exe` with SHA-256 + RFC 3161 timestamping (`http://timestamp.digicert.com`), and enforces `verify-windows-signature.ps1 -RequireValid -RequireTimestamp` (plus `-ExpectedPublisher` if `vars.WIN_EXPECTED_PUBLISHER` is set).
+   - If `WIN_CSC_LINK` is unset, builds unsigned installers and runs `verify-windows-signature.ps1 -AllowUnsignedDev -WriteStatusFile desktop/release-assets/windows-signing-status.json` so unsigned outputs are explicitly labeled.
+4. **`checksums-attest-and-sign`** (`contents: read`, `id-token: write`, `attestations: write`): generates `SHA256SUMS.txt` **after** all signing steps, creates GitHub provenance attestations via `actions/attest-build-provenance@v4.2.2`, and signs `SHA256SUMS.txt` with keyless Cosign OIDC (`cosign sign-blob --bundle SHA256SUMS.txt.sigstore.json --yes`).
+5. **`verify-release-bundle`** (`contents: read`, `attestations: read`): independent job that re-verifies `SHA256SUMS.txt`, runs `cosign verify-blob` pinned to `https://token.actions.githubusercontent.com` and `https://github.com/themechanicx/allgood/.github/workflows/release.yml@<ref>`, and runs `gh attestation verify` against every canonical binary + `SHA256SUMS.txt`.
+6. **`publish-release`** (`contents: write`): refuses to overwrite an existing tag and publishes all 8 canonical artifacts (`AllGood-Android.apk`, `AllGood-Windows-Setup.exe`, `AllGood-Windows-Portable.exe`, `AllGood-Linux.AppImage`, `AllGood-macOS.dmg`, `AllGood-macOS.zip`, `SHA256SUMS.txt`, `SHA256SUMS.txt.sigstore.json`) plus updater manifests.
+
+---
+
+## Independent Verification Commands
+
+### Windows Authenticode & PE Metadata
+```powershell
+# For a signed release binary:
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts/release/verify-windows-signature.ps1 `
+  -Paths desktop/dist/AllGood-Windows-Setup.exe,desktop/dist/AllGood-Windows-Portable.exe `
+  -RequireValid -RequireTimestamp
+
+# For an unsigned local development build:
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts/release/verify-windows-signature.ps1 `
+  -Paths desktop/dist/AllGood-Windows-Setup.exe,desktop/dist/AllGood-Windows-Portable.exe `
+  -AllowUnsignedDev
 ```
 
-### IzzyOnDroid & F-Droid Eligibility Assessment
-Do **not** claim acceptance in either catalog yet. Current status:
-1. **Blocker — Missing root `LICENSE` file:** `themechanicx/allgood` currently has no root OSI-approved `LICENSE` file. Both IzzyOnDroid and F-Droid require an explicit open-source license chosen and committed by the repository owner.
-2. **Blocker for main F-Droid — Proprietary Firebase SDK:** `apps/android/app/build.gradle.kts` depends on `com.google.firebase:firebase-messaging-ktx` (Google Play Services / Firebase). Main F-Droid prohibits non-free push SDKs; eligibility requires either a FOSS Gradle flavor without Firebase (using SSE/UnifiedPush only) or submitting only to IzzyOnDroid (which accepts GitHub-built APKs with documented Anti-Features such as `NonFreeDep` / `NonFreeNet`).
-3. **Suggested Fastlane metadata layout** (add once license is chosen):
-   - `fastlane/metadata/android/en-US/title.txt`
-   - `fastlane/metadata/android/en-US/short_description.txt`
-   - `fastlane/metadata/android/en-US/full_description.txt`
-   - `fastlane/metadata/android/en-US/changelogs/6.txt`
+### Android APK (v2 + v3, Key Continuity, Permissions)
+```bash
+node scripts/release/verify-android-apk.mjs \
+  --apk AllGood-Android.apk \
+  --require-release-signature \
+  --expected-cert-sha256 4c9f6d0667961a7ffcdce900bafa48ab6e8904e5cfd79bc37e283fa535c51ead \
+  --expected-version-code 6 \
+  --expected-version-name 1.2.3 \
+  --forbid-permissions android.permission.SYSTEM_ALERT_WINDOW
+```
 
-### VirusTotal & Google Play Protect False-Positive Appeal
-- **VirusTotal upload (manual):** https://www.virustotal.com/gui/home/upload
-  - Upload the final CI-built `AllGood-Android.apk` after publishing `v1.2.3`.
-- **Google Play Protect False-Positive Appeal (manual):** https://support.google.com/googleplay/android-developer/contact/protectappeals
-  - Required details to prepare:
-    - Package ID: `com.relay.messenger`
-    - Release tag & download URL: `https://github.com/themechanicx/allgood/releases/tag/v1.2.3`
-    - APK SHA-256 (from published `SHA256SUMS.txt`)
-    - Signing certificate SHA-256: `4c9f6d0667961a7ffcdce900bafa48ab6e8904e5cfd79bc37e283fa535c51ead`
-    - Public source repository URL: `https://github.com/themechanicx/allgood`
-- Never encourage users to disable Play Protect globally.
+### GitHub Build Provenance (After CI Publishes `v1.2.3`)
+```bash
+gh attestation verify AllGood-Windows-Setup.exe -R themechanicx/allgood --signer-workflow themechanicx/allgood/.github/workflows/release.yml
+gh attestation verify AllGood-Android.apk -R themechanicx/allgood --signer-workflow themechanicx/allgood/.github/workflows/release.yml
+gh attestation verify AllGood-Linux.AppImage -R themechanicx/allgood --signer-workflow themechanicx/allgood/.github/workflows/release.yml
+```
 
----
+### Keyless Cosign Bundle Verification (After CI Publishes `v1.2.3`)
+```bash
+cosign verify-blob SHA256SUMS.txt \
+  --bundle SHA256SUMS.txt.sigstore.json \
+  --certificate-oidc-issuer "https://token.actions.githubusercontent.com" \
+  --certificate-identity "https://github.com/themechanicx/allgood/.github/workflows/release.yml@refs/tags/v1.2.3"
+```
 
-## Track C — Windows Security & Distribution
+### WinGet Sync & Guard (After CI Publishes `v1.2.3`)
+```bash
+node scripts/release/sync-winget-manifest.mjs --from-release v1.2.3 --validate
+node scripts/release/sync-winget-manifest.mjs --check-guard --manifest-dir packaging/winget/manifests/a/AllGood/AllGood/1.2.3
+```
 
-### PE Metadata & Signing Status
-- `desktop/package.json` configures `author` (`AllGood`), `copyright` (`Copyright © 2027 AllGood`), `productName` (`AllGood`), `description`, and `win.signAndEditExecutable: true` so `rcedit` embeds PE version metadata even with `CSC_IDENTITY_AUTO_DISCOVERY=false`.
-- **Authenticode status remains `NotSigned`** until a valid code-signing certificate is used. Windows SmartScreen warnings may still appear until reputation or SignPath signing is established.
-
-### Microsoft Security Intelligence (WDSI) Submission
-Submit **both** published Windows binaries manually under the **"Software developer"** track at:
-- https://www.microsoft.com/en-us/wdsi/filesubmission
-- Files to submit after `v1.2.3` is published:
-  1. `AllGood-Windows-Setup.exe`
-  2. `AllGood-Windows-Portable.exe`
-- Include the published GitHub Release URL, SHA-256 from `SHA256SUMS.txt`, and public repo link.
-
-### WinGet Manifests
-- Prepared locally in [`packaging/winget/manifests/a/AllGood/AllGood/1.2.3/`](../packaging/winget/manifests/a/AllGood/AllGood/1.2.3/):
-  - `AllGood.AllGood.yaml`
-  - `AllGood.AllGood.installer.yaml`
-  - `AllGood.AllGood.locale.en-US.yaml`
-- **Before submitting a PR to `microsoft/winget-pkgs`:**
-  1. Publish `v1.2.3` via `.github/workflows/release.yml`.
-  2. Replace `InstallerSha256` in `AllGood.AllGood.installer.yaml` with the **final CI-built** uppercase SHA-256 for `AllGood-Windows-Setup.exe` from `SHA256SUMS.txt`.
-  3. Run `winget validate --manifest packaging\winget\manifests\a\AllGood\AllGood\1.2.3`.
-  4. Update `License` and `LicenseUrl` once a root OSI `LICENSE` file is added.
-
-### SignPath Foundation Free OSS Signing Assessment
-- **Eligibility checklist** (https://signpath.org/about/):
-  1. Add an OSI-approved root `LICENSE` file to `themechanicx/allgood` (currently missing — owner decision required).
-  2. Keep the repository public and builds reproducible/transparent in GitHub Actions.
-  3. Publish a code-signing policy section in `README.md` or the website naming the team/approvers and confirming no malicious behavior.
-  4. Submit the SignPath Foundation application with repo URL and `.github/workflows/release.yml`.
-- **Do not claim Windows binaries are Authenticode-signed** until `Get-AuthenticodeSignature` returns `Status: Valid`.
+### License Inventory & Third-Party Notices
+```bash
+node scripts/compliance/generate-license-inventory.mjs
+node scripts/compliance/generate-license-inventory.mjs --check
+```
 
 ---
 
-## Track D — Linux & macOS
+## Distribution & False-Positive Submission References (Manual Only)
 
-### Linux (AppImage)
-- Distribution remains `AllGood-Linux.AppImage`.
-- Verify integrity via `sha256sum -c SHA256SUMS.txt --ignore-missing` and GitHub build provenance (`gh attestation verify`).
-- **Cosign vs GPG:** Keyless Sigstore Cosign via GitHub OIDC is used because it eliminates long-lived private GPG keys in repository secrets. Add offline GPG signing only if a downstream Linux packager specifically requires PGP detached signatures.
-- **Flathub Packaging Assessment:** Requires (1) root OSI `LICENSE`, (2) AppStream metainfo XML (e.g., `com.relay.messenger.metainfo.xml`), (3) Flatpak manifest built on `org.freedesktop.Platform` + `org.electronjs.Electron2.BaseApp` + `zypak`, and (4) offline/vendored npm sources for Flathub's sandboxed builder. Not yet submitted.
-
-### macOS (Unsigned & Not Notarized)
-- Without a paid Apple Developer account ($99/year), `AllGood-macOS.dmg` and `AllGood-macOS.zip` are **unsigned and not notarized**. macOS Gatekeeper will warn on first launch.
-- Squirrel.Mac cannot apply in-place updates on unsigned macOS builds. `desktop/src/updater-policy.cjs` switches unsigned `darwin` builds to `'manual'` mode (read-only GitHub Releases version check opening `/download` with status `manual-available`).
-- Verify macOS downloads with:
-  ```bash
-  shasum -a 256 AllGood-macOS.dmg
-  ```
-- **Recommended macOS option:** Install the **AllGood Web App (PWA)** from `https://allgood-chat.vercel.app/download` via Chrome, Edge, or Safari (`File → Add to Dock…`).
+- **Obtainium** (`com.relay.messenger`): Track `https://github.com/themechanicx/allgood` with regex `AllGood-Android\.apk`.
+- **VirusTotal** (manual upload after `v1.2.3` publish): https://www.virustotal.com/gui/home/upload
+- **Google Play Protect false-positive appeal:** https://support.google.com/googleplay/android-developer/contact/protectappeals
+- **Microsoft Security Intelligence (WDSI) — submit both Windows EXEs:** https://www.microsoft.com/en-us/wdsi/filesubmission
+- **SignPath Foundation (free OSS code signing):** https://signpath.org/about/ *(requires owner to replace draft `LICENSE` with an OSI-approved license and publish a code-signing policy)*
+- **IzzyOnDroid / F-Droid / Flathub:** Blocked until owner chooses an OSI-approved license; main F-Droid also excludes proprietary Firebase Messaging (`firebase-messaging-ktx`).
+- **macOS (unsigned / not notarized):** Automatic in-app updates are disabled (`desktop/src/updater-policy.cjs`). Recommend installing the **AllGood Web App (PWA)** on macOS.
 
 ---
 
-## Manual Owner Checklist (Before / After Publishing `v1.2.3`)
+## Remaining Owner Decisions / External Dependencies
 
-1. Choose and commit a root OSI-approved `LICENSE` file (unlocks SignPath Foundation, F-Droid/IzzyOnDroid, Flathub, and WinGet SPDX license ID).
-2. Review local commits on `main`, push to `origin/main`, and push annotated tag `v1.2.3` to trigger `.github/workflows/release.yml`.
-3. Confirm the CI run completes, produces `SHA256SUMS.txt` + `SHA256SUMS.txt.sigstore.json`, and verify `gh attestation verify` against the published artifacts.
-4. Update `packaging/winget/manifests/a/AllGood/AllGood/1.2.3/AllGood.AllGood.installer.yaml` with the final CI-built `AllGood-Windows-Setup.exe` SHA-256, re-run `winget validate`, and submit a PR to `microsoft/winget-pkgs` if desired.
-5. Submit final CI-built Windows EXEs to Microsoft WDSI and final Android APK to VirusTotal / Play Protect false-positive appeal if flagged.
-6. Optionally submit the SignPath Foundation application after adding the root `LICENSE` and code-signing policy.
+1. **Root `LICENSE` confirmation:** Confirm the copyright owner legal name in [`LICENSE`](../LICENSE) (or explicitly replace the proprietary draft with an OSI-approved license).
+2. **Windows Authenticode certificate:** Supply `WIN_CSC_LINK`, `WIN_CSC_KEY_PASSWORD`, and optionally `vars.WIN_EXPECTED_PUBLISHER` in GitHub Secrets/Variables (or apply to SignPath Foundation after adopting an OSI license).
+3. **Publish `v1.2.3` when ready:** Push `main` and annotated tag `v1.2.3` to execute `.github/workflows/release.yml`, generate real provenance attestations + Cosign bundle, and run `sync-winget-manifest.mjs --from-release v1.2.3 --validate`.
