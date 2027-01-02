@@ -88,7 +88,7 @@ Legend:
 | 60 | Upload Limits | PASS | `MAX_UPLOAD_BYTES = 25 MB`, MIME checks, and `assertKeyOwnedBy()` ownership guards. |
 | 61 | Dependency Updates | PASS/INFRA | Monorepo lockfile (`pnpm-lock.yaml`); audit periodically via `pnpm audit`. |
 | 62 | Least Privilege | PASS | `sanitizePeerUser()` strips self-only security metadata; anti-enumeration `404` on non-member checks. |
-| 63 | Git Branches | INFRA | `main` branch tracked on GitHub (`themechanicx/relay`); protect branch rules in GitHub settings for multi-dev teams. |
+| 63 | Git Branches | INFRA | `main` branch tracked on GitHub (`themechanicx/allgood`); protect branch rules in GitHub settings for multi-dev teams. |
 | 64 | Code Review | INFRA | Automated lint/typecheck/tests + PR review workflow on GitHub. |
 | 65 | Tests | PASS | Unit, integration, security, parity, king-features, production-readiness, and 11 Playwright E2E tests. |
 | 66 | CI/CD | PASS | Vercel + Render auto-deploy on push + GitHub Actions CI/APK build workflows. |

@@ -6,10 +6,16 @@ on:
     paths:
       - 'desktop/**'
       - '.github/workflows/desktop-app.yml'
+      - 'scripts/release/generate-checksums.mjs'
   workflow_dispatch:
+    inputs:
+      publish_release:
+        description: 'Upload desktop binaries to a GitHub Release (refuses to overwrite existing assets)'
+        required: false
+        default: false
+        type: boolean
 
-permissions:
-  contents: write
+permissions: {}
 
 jobs:
   build-desktop:
@@ -31,14 +37,18 @@ jobs:
             artifact: AllGood-Linux-Desktop
 
     runs-on: ${{ matrix.os }}
+    permissions:
+      contents: read
+    outputs:
+      release_tag: ${{ steps.meta.outputs.tag }}
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
-      - name: Set up Node.js 20
-        uses: actions/setup-node@v4
+      - name: Set up Node.js 22
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
-          node-version: '20'
+          node-version: '22'
 
       - name: Compute release tag
         id: meta
@@ -53,9 +63,9 @@ jobs:
         working-directory: desktop
         run: npm ci
 
-      - name: Syntax check Electron scripts
+      - name: Syntax check Electron scripts and updater policy tests
         working-directory: desktop
-        run: npm run check
+        run: npm run check && npm test
 
       - name: Build ${{ matrix.artifact }}
         working-directory: desktop
@@ -71,38 +81,144 @@ jobs:
           mkdir -p desktop/release-assets
           ls -la desktop/dist/
           if [ "${{ matrix.platform }}" = "windows" ]; then
+            test -s desktop/dist/AllGood-Windows-Setup.exe
+            test -s desktop/dist/AllGood-Windows-Portable.exe
             cp desktop/dist/AllGood-Windows-Setup.exe desktop/release-assets/
             cp desktop/dist/AllGood-Windows-Portable.exe desktop/release-assets/
             [ -f desktop/dist/AllGood-Windows-Setup.exe.blockmap ] && cp desktop/dist/AllGood-Windows-Setup.exe.blockmap desktop/release-assets/
             [ -f desktop/dist/latest.yml ] && cp desktop/dist/latest.yml desktop/release-assets/
           elif [ "${{ matrix.platform }}" = "macos" ]; then
+            test -s desktop/dist/AllGood-macOS.dmg
+            test -s desktop/dist/AllGood-macOS.zip
             cp desktop/dist/AllGood-macOS.dmg desktop/release-assets/
-            [ -f desktop/dist/AllGood-macOS.zip ] && cp desktop/dist/AllGood-macOS.zip desktop/release-assets/
+            cp desktop/dist/AllGood-macOS.zip desktop/release-assets/
             [ -f desktop/dist/AllGood-macOS.zip.blockmap ] && cp desktop/dist/AllGood-macOS.zip.blockmap desktop/release-assets/
             [ -f desktop/dist/latest-mac.yml ] && cp desktop/dist/latest-mac.yml desktop/release-assets/
           else
+            test -s desktop/dist/AllGood-Linux.AppImage
             cp desktop/dist/AllGood-Linux.AppImage desktop/release-assets/
             [ -f desktop/dist/latest-linux.yml ] && cp desktop/dist/latest-linux.yml desktop/release-assets/
           fi
           ls -lh desktop/release-assets/
 
       - name: Upload ${{ matrix.artifact }} Artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: ${{ matrix.artifact }}
+          if-no-files-found: error
           path: desktop/release-assets/*
 
-      - name: Publish to GitHub Release ${{ steps.meta.outputs.tag }}
+  verify-checksums:
+    needs: build-desktop
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '22'
+
+      - name: Download desktop artifacts
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          path: desktop-staging
+          pattern: AllGood-*-Desktop
+          merge-multiple: true
+
+      - name: Generate and verify desktop SHA256SUMS-desktop.txt
+        shell: bash
+        run: |
+          set -euo pipefail
+          node scripts/release/generate-checksums.mjs \
+            --dir desktop-staging \
+            --out desktop-staging/SHA256SUMS-desktop.txt \
+            --files AllGood-Windows-Setup.exe,AllGood-Windows-Portable.exe,AllGood-Linux.AppImage,AllGood-macOS.dmg,AllGood-macOS.zip
+          (cd desktop-staging && sha256sum -c SHA256SUMS-desktop.txt)
+          cat desktop-staging/SHA256SUMS-desktop.txt
+
+      - name: Upload desktop checksum manifest
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: AllGood-Desktop-Checksums
+          if-no-files-found: error
+          path: desktop-staging/SHA256SUMS-desktop.txt
+
+  publish-desktop:
+    if: github.event_name == 'workflow_dispatch' && inputs.publish_release == true
+    needs: [build-desktop, verify-checksums]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '22'
+
+      - name: Download desktop artifacts and checksums
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          path: desktop-staging
+          merge-multiple: true
+
+      - name: Verify desktop checksums before attestation
+        shell: bash
+        run: |
+          set -euo pipefail
+          (cd desktop-staging && sha256sum -c SHA256SUMS-desktop.txt)
+
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be # v2
+        with:
+          subject-path: |
+            desktop-staging/AllGood-Windows-Setup.exe
+            desktop-staging/AllGood-Windows-Portable.exe
+            desktop-staging/AllGood-Linux.AppImage
+            desktop-staging/AllGood-macOS.dmg
+            desktop-staging/AllGood-macOS.zip
+            desktop-staging/SHA256SUMS-desktop.txt
+
+      - name: Install Cosign (keyless Sigstore OIDC)
+        uses: sigstore/cosign-installer@398d4b0eeef1380460a10c8013a76f728fb906ac # v3
+
+      - name: Sign SHA256SUMS-desktop.txt with keyless Cosign
+        shell: bash
+        run: |
+          set -euo pipefail
+          cosign sign-blob --yes \
+            --bundle desktop-staging/SHA256SUMS-desktop.txt.sigstore.json \
+            desktop-staging/SHA256SUMS-desktop.txt
+
+      - name: Publish without overwriting existing release assets
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          RELEASE_TAG: ${{ steps.meta.outputs.tag }}
         run: |
           set -euo pipefail
+          VERSION=$(node -p "require('./desktop/package.json').version")
+          RELEASE_TAG="v${VERSION}"
           if ! gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
-            gh release create "$RELEASE_TAG" \
+            gh release create "$RELEASE_TAG" desktop-staging/* \
               --title "allgood? ${RELEASE_TAG}" \
-              --notes "Official allgood? desktop (Windows, macOS, Linux) and Android APK releases with automatic updates." \
-              --latest || true
+              --notes "Official allgood? ${RELEASE_TAG} release." \
+              --latest
+            exit 0
           fi
-          gh release upload "$RELEASE_TAG" desktop/release-assets/* --clobber
+          EXISTING=$(gh release view "$RELEASE_TAG" --json assets --jq '.assets[].name')
+          for file in desktop-staging/*; do
+            name=$(basename "$file")
+            if echo "$EXISTING" | grep -Fxq "$name"; then
+              echo "::error::Asset '${name}' already exists on release ${RELEASE_TAG}. Refusing to overwrite."
+              exit 1
+            fi
+          done
+          gh release upload "$RELEASE_TAG" desktop-staging/*
