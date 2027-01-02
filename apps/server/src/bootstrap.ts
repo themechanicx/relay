@@ -45,6 +45,7 @@ export interface StartServerDeps {
   disconnectDb?: typeof defaultDisconnectDb;
   createRedisClient?: typeof defaultCreateRedisClient;
   disconnectRedis?: typeof defaultDisconnectRedis;
+  exit?: (code: number) => void;
 }
 
 export async function listenHttpServer(
@@ -99,6 +100,7 @@ export async function startServer(deps: StartServerDeps = {}): Promise<{
   const createRedisClient = deps.createRedisClient ?? defaultCreateRedisClient;
   const disconnectRedis = deps.disconnectRedis ?? defaultDisconnectRedis;
   const createInMemoryResources = deps.createInMemoryResources ?? defaultCreateInMemoryResources;
+  const exitProcess = deps.exit ?? ((code: number) => process.exit(code));
 
   let mongoUrl: string;
   let redis: Redis;
@@ -539,7 +541,7 @@ export async function startServer(deps: StartServerDeps = {}): Promise<{
 
     const forceTimer = setTimeout(() => {
       logger.error('Graceful shutdown timed out; forcing exit');
-      process.exit(1);
+      exitProcess(1);
     }, 10_000);
     forceTimer.unref();
 
@@ -550,22 +552,27 @@ export async function startServer(deps: StartServerDeps = {}): Promise<{
       if (ephemeralTimer) clearInterval(ephemeralTimer);
       if (scheduledTimer) clearInterval(scheduledTimer);
       if (reminderTimer) clearInterval(reminderTimer);
+      // Close local SSE streams BEFORE closing HTTP/Socket.IO so active /api/push/stream
+      // connections end immediately instead of deadlocking httpServer.close() until forceTimer.
+      await pushService?.close?.();
       if (io) {
         await closeIO(io);
       } else {
         await new Promise<void>((resolve, reject) => {
           httpServer.close((err) => (err ? reject(err) : resolve()));
+          httpServer.closeIdleConnections?.();
         });
       }
-      await pushService?.close?.();
       await presence?.cleanupInstance();
       await closePasswordWorkers();
       await cleanupResources();
+      clearTimeout(forceTimer);
       logger.info('Shutdown complete');
-      process.exit(0);
+      exitProcess(0);
     } catch (err) {
+      clearTimeout(forceTimer);
       logger.error({ err }, 'Error during shutdown');
-      process.exit(1);
+      exitProcess(1);
     }
   };
 

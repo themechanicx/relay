@@ -161,8 +161,8 @@ async function createReplica(
     callService,
     async close() {
       callService.stopAllTimers();
-      await closeIO(io);
       await pushService.close?.();
+      await closeIO(io);
       await presence.cleanupInstance();
       await Promise.allSettled([pubClient.quit(), subClient.quit(), redis.quit()]);
     },

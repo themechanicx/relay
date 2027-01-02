@@ -216,7 +216,20 @@ export function createPushRouter({
       res.flushHeaders?.();
       res.write(': connected\n\n');
 
-      const unsubscribe = pushService.subscribeNativeStream(
+      let keepAlive: ReturnType<typeof setInterval> | undefined;
+      let cleaned = false;
+      let unsubscribe: () => void = () => {};
+      const cleanup = () => {
+        if (cleaned) return;
+        cleaned = true;
+        if (keepAlive) {
+          clearInterval(keepAlive);
+          keepAlive = undefined;
+        }
+        unsubscribe();
+      };
+
+      unsubscribe = pushService.subscribeNativeStream(
         userId,
         (data) => {
           if (!res.writableEnded) {
@@ -224,26 +237,20 @@ export function createPushRouter({
           }
         },
         () => {
+          cleanup();
           if (!res.writableEnded) {
             res.end();
           }
         },
       );
 
-      const keepAlive = setInterval(() => {
+      keepAlive = setInterval(() => {
         if (!res.writableEnded) {
           res.write(': ping\n\n');
         }
       }, 25_000);
       keepAlive.unref?.();
 
-      let cleaned = false;
-      const cleanup = () => {
-        if (cleaned) return;
-        cleaned = true;
-        clearInterval(keepAlive);
-        unsubscribe();
-      };
       req.on('close', cleanup);
       res.on('close', cleanup);
     }),

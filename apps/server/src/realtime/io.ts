@@ -263,6 +263,8 @@ export async function closeIO(io: AppServer): Promise<void> {
       }
       resolve();
     });
+    // Release HTTP/1.1 keep-alive sockets immediately so graceful drain never stalls until timeout.
+    (io as unknown as { httpServer?: http.Server }).httpServer?.closeIdleConnections?.();
   });
 
   const pendingCleanups = pendingCleanupsByIO.get(io);
