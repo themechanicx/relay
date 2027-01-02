@@ -36,10 +36,10 @@ android {
         }
     }
 
-    val ksPath = System.getenv("RELAY_KEYSTORE_PATH")
-    val ksPass = System.getenv("RELAY_KEYSTORE_PASSWORD")
-    val keyAliasEnv = System.getenv("RELAY_KEY_ALIAS")
-    val keyPass = System.getenv("RELAY_KEY_PASSWORD")
+    val ksPath = System.getenv("ANDROID_KEYSTORE_PATH") ?: System.getenv("RELAY_KEYSTORE_PATH")
+    val ksPass = System.getenv("ANDROID_KEYSTORE_PASSWORD") ?: System.getenv("RELAY_KEYSTORE_PASSWORD")
+    val keyAliasEnv = System.getenv("ANDROID_KEY_ALIAS") ?: System.getenv("RELAY_KEY_ALIAS")
+    val keyPass = System.getenv("ANDROID_KEY_PASSWORD") ?: System.getenv("RELAY_KEY_PASSWORD")
     val hasReleaseSigning =
         !ksPath.isNullOrBlank() &&
             !ksPass.isNullOrBlank() &&
@@ -71,6 +71,21 @@ android {
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
+            )
+        }
+    }
+
+    gradle.taskGraph.whenReady {
+        val runsReleasePackaging = allTasks.any { task ->
+            val name = task.name
+            (name.startsWith("assemble") || name.startsWith("bundle") || name.startsWith("package")) &&
+                name.contains("Release")
+        }
+        if (runsReleasePackaging && !hasReleaseSigning) {
+            throw GradleException(
+                "Missing required Android production signing credentials " +
+                    "(ANDROID_KEYSTORE_PATH, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS, ANDROID_KEY_PASSWORD). " +
+                    "Refusing to produce an unsigned or debug-signed release APK."
             )
         }
     }

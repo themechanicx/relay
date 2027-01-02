@@ -11,3 +11,7 @@ next-env.d.ts
 coverage/
 playwright-report/
 test-results/
+*.jks
+*.keystore
+*.p12
+keystore-pass.txt

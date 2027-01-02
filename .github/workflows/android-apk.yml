@@ -90,10 +90,10 @@ jobs:
           BUILD_TYPE: ${{ steps.meta.outputs.build_type }}
           VERSION_CODE: ${{ steps.meta.outputs.version_code }}
           VERSION_NAME: ${{ steps.meta.outputs.version_name }}
-          RELAY_KEYSTORE_B64: ${{ secrets.RELAY_KEYSTORE_B64 }}
-          RELAY_KEYSTORE_PASSWORD: ${{ secrets.RELAY_KEYSTORE_PASSWORD }}
-          RELAY_KEY_ALIAS: ${{ secrets.RELAY_KEY_ALIAS }}
-          RELAY_KEY_PASSWORD: ${{ secrets.RELAY_KEY_PASSWORD }}
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 || secrets.RELAY_KEYSTORE_B64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD || secrets.RELAY_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS || secrets.RELAY_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD || secrets.RELAY_KEY_PASSWORD }}
         run: |
           set -euo pipefail
           if [ "$BUILD_TYPE" = "debug" ]; then
@@ -106,14 +106,14 @@ jobs:
               --expected-version-name "$VERSION_NAME" \
               --forbid-permissions android.permission.SYSTEM_ALERT_WINDOW
           else
-            if [ -z "$RELAY_KEYSTORE_B64" ] || [ -z "$RELAY_KEYSTORE_PASSWORD" ] || [ -z "$RELAY_KEY_ALIAS" ] || [ -z "$RELAY_KEY_PASSWORD" ]; then
-              echo "::error::Missing required Android release signing secrets (RELAY_KEYSTORE_B64, RELAY_KEYSTORE_PASSWORD, RELAY_KEY_ALIAS, RELAY_KEY_PASSWORD). Silent debug fallback is disabled."
+            if [ -z "$ANDROID_KEYSTORE_BASE64" ] || [ -z "$ANDROID_KEYSTORE_PASSWORD" ] || [ -z "$ANDROID_KEY_ALIAS" ] || [ -z "$ANDROID_KEY_PASSWORD" ]; then
+              echo "::error::Missing required Android release signing secrets (ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS, ANDROID_KEY_PASSWORD). Silent debug fallback is disabled."
               exit 1
             fi
-            KS_FILE="${RUNNER_TEMP}/relay-release.jks"
+            KS_FILE="${RUNNER_TEMP}/allgood-release.jks"
             trap 'rm -f "$KS_FILE"' EXIT
-            echo "$RELAY_KEYSTORE_B64" | base64 -d > "$KS_FILE"
-            export RELAY_KEYSTORE_PATH="$KS_FILE"
+            echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$KS_FILE"
+            export ANDROID_KEYSTORE_PATH="$KS_FILE"
             (cd apps/android && gradle testDirectDebugUnitTest assembleDirectRelease --no-daemon)
             cp apps/android/app/build/outputs/apk/direct/release/app-direct-release.apk AllGood-Android.apk
 
@@ -130,7 +130,7 @@ jobs:
       - name: Cleanup temporary keystore
         if: always()
         shell: bash
-        run: rm -f "${RUNNER_TEMP}/relay-release.jks"
+        run: rm -f "${RUNNER_TEMP}/allgood-release.jks" "${RUNNER_TEMP}/relay-release.jks"
 
       - name: Generate android-update.json and SHA256SUMS-android.txt
         shell: bash

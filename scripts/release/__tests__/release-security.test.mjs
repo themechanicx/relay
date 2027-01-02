@@ -166,8 +166,18 @@ test('All GitHub workflows parse cleanly, pin 40-char SHAs, and enforce least-pr
   assert.match(releaseRaw, /actions\/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8/);
   assert.match(releaseRaw, /sigstore\/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab/);
   // Missing-credential fail-closed checks
+  assert.match(releaseRaw, /ANDROID_KEYSTORE_BASE64/);
+  assert.match(releaseRaw, /ANDROID_KEYSTORE_PASSWORD/);
+  assert.match(releaseRaw, /ANDROID_KEY_ALIAS/);
+  assert.match(releaseRaw, /ANDROID_KEY_PASSWORD/);
   assert.match(releaseRaw, /Debug fallback is disabled/);
   assert.match(releaseRaw, /WIN_CSC_LINK is configured but WIN_CSC_KEY_PASSWORD is missing/);
+
+  const androidWfRaw = readFileSync(path.join(wfDir, 'android-apk.yml'), 'utf8');
+  assert.match(androidWfRaw, /ANDROID_KEYSTORE_BASE64/);
+  assert.match(androidWfRaw, /ANDROID_KEYSTORE_PASSWORD/);
+  assert.match(androidWfRaw, /ANDROID_KEY_ALIAS/);
+  assert.match(androidWfRaw, /ANDROID_KEY_PASSWORD/);
 });
 
 test('Checksum generator produces deterministic hashes and rejects missing, zero-byte, and tampered files', () => {
@@ -363,6 +373,40 @@ test('Android APK verification parsers and live local APK checks enforce release
       { encoding: 'utf8' },
     );
     assert.notEqual(relReject.status, 0);
+  }
+
+  const relSignedApk = path.join(
+    ROOT_DIR,
+    'apps',
+    'android',
+    'app',
+    'build',
+    'outputs',
+    'apk',
+    'direct',
+    'release',
+    'app-direct-release.apk',
+  );
+  if (existsSync(relSignedApk)) {
+    const relSignedOk = spawnSync(
+      process.execPath,
+      [
+        script,
+        '--apk',
+        relSignedApk,
+        '--require-release-signature',
+        '--expected-cert-sha256',
+        CANONICAL_ANDROID_CERT_SHA256,
+        '--expected-version-code',
+        '6',
+        '--expected-version-name',
+        '1.2.3',
+        '--forbid-permissions',
+        'android.permission.SYSTEM_ALERT_WINDOW',
+      ],
+      { encoding: 'utf8' },
+    );
+    assert.equal(relSignedOk.status, 0, relSignedOk.stderr);
   }
 });
 
