@@ -6,6 +6,7 @@ param(
     [switch]$RequireValid,
     [switch]$RequireTimestamp,
     [string]$ExpectedPublisher = '',
+    [string]$ExpectedIssuer = '',
     [switch]$AllowUnsignedDev,
     [switch]$Json,
     [string]$WriteStatusFile = ''
@@ -41,15 +42,19 @@ foreach ($rawPath in $expandedPaths) {
     $sha256 = (Get-FileHash -LiteralPath $resolvedPath -Algorithm SHA256).Hash.ToLowerInvariant()
 
     $signerSubject = ''
+    $signerIssuer = ''
     $signerThumbprint = ''
     $signerNotAfter = ''
+    $isSelfSigned = $false
     $chainValid = $false
     $chainErrors = @()
 
     if ($null -ne $sig.SignerCertificate) {
         $signerSubject = [string]$sig.SignerCertificate.Subject
+        $signerIssuer = [string]$sig.SignerCertificate.Issuer
         $signerThumbprint = [string]$sig.SignerCertificate.Thumbprint
         $signerNotAfter = $sig.SignerCertificate.NotAfter.ToUniversalTime().ToString('o')
+        $isSelfSigned = ($signerSubject -ne '' -and $signerSubject -eq $signerIssuer)
 
         $chain = New-Object System.Security.Cryptography.X509Certificates.X509Chain
         $chain.ChainPolicy.RevocationMode = [System.Security.Cryptography.X509Certificates.X509RevocationMode]::Online
@@ -68,10 +73,12 @@ foreach ($rawPath in $expandedPaths) {
 
     $statusStr = [string]$sig.Status
     $isUnsigned = ($statusStr -eq 'NotSigned')
-    $signingLabel = if ($statusStr -eq 'Valid' -and $chainValid -and $hasTimestamp) {
+    $signingLabel = if ($statusStr -eq 'Valid' -and $chainValid -and -not $isSelfSigned -and $hasTimestamp) {
         'AUTHENTICODE SIGNED (VALID + TIMESTAMPED)'
-    } elseif ($statusStr -eq 'Valid' -and $chainValid) {
+    } elseif ($statusStr -eq 'Valid' -and $chainValid -and -not $isSelfSigned) {
         'AUTHENTICODE SIGNED (VALID, NO TIMESTAMP)'
+    } elseif ($isSelfSigned) {
+        'SELF-SIGNED CERTIFICATE - NOT ACCEPTABLE FOR PUBLIC TRUST'
     } elseif ($isUnsigned) {
         'UNSIGNED - DO NOT PRESENT AS AUTHENTICODE SIGNED'
     } else {
@@ -87,6 +94,8 @@ foreach ($rawPath in $expandedPaths) {
         signingLabel             = $signingLabel
         unsignedDevelopmentBuild = $isUnsigned
         signerSubject            = $signerSubject
+        signerIssuer             = $signerIssuer
+        isSelfSigned             = $isSelfSigned
         signerThumbprint         = $signerThumbprint
         signerNotAfterUtc        = $signerNotAfter
         chainValid               = $chainValid
@@ -116,6 +125,9 @@ foreach ($rawPath in $expandedPaths) {
         if (-not $chainValid) {
             $failures += "$($fileItem.Name): certificate chain validation failed ($($chainErrors -join '; '))"
         }
+        if ($isSelfSigned) {
+            $failures += "$($fileItem.Name): self-signed certificate is not acceptable for public trust ($signerSubject)"
+        }
     }
 
     if ($RequireTimestamp -and -not $hasTimestamp) {
@@ -125,6 +137,12 @@ foreach ($rawPath in $expandedPaths) {
     if (-not [string]::IsNullOrWhiteSpace($ExpectedPublisher)) {
         if ($isUnsigned -or -not $signerSubject.Contains($ExpectedPublisher)) {
             $failures += "$($fileItem.Name): signer subject '$signerSubject' does not contain expected publisher '$ExpectedPublisher'"
+        }
+    }
+
+    if (-not [string]::IsNullOrWhiteSpace($ExpectedIssuer)) {
+        if ($isUnsigned -or -not $signerIssuer.Contains($ExpectedIssuer)) {
+            $failures += "$($fileItem.Name): signer issuer '$signerIssuer' does not contain expected issuer '$ExpectedIssuer'"
         }
     }
 
@@ -152,7 +170,7 @@ if (-not [string]::IsNullOrWhiteSpace($WriteStatusFile)) {
         generatedAtUtc = (Get-Date).ToUniversalTime().ToString('o')
         requireValid   = [bool]$RequireValid
         allowUnsigned  = [bool]$AllowUnsignedDev
-        allValid       = ($failures.Count -eq 0 -and @($results | Where-Object { $_.signatureStatus -ne 'Valid' }).Count -eq 0)
+        allValid       = ($failures.Count -eq 0 -and @($results | Where-Object { $_.signatureStatus -ne 'Valid' -or $_.isSelfSigned }).Count -eq 0)
         artifacts      = $results
     }
     $statusPayload | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $WriteStatusFile -Encoding UTF8
@@ -166,8 +184,10 @@ if ($Json) {
         Write-Output "  SigningLabel : $($item.signingLabel)"
         Write-Output "  Status       : $($item.signatureStatus)"
         Write-Output "  ChainValid   : $($item.chainValid)"
+        Write-Output "  SelfSigned   : $($item.isSelfSigned)"
         Write-Output "  Timestamp    : $($item.hasTimestamp) ($($item.timestampSubject))"
         Write-Output "  Publisher    : $($item.signerSubject)"
+        Write-Output "  Issuer       : $($item.signerIssuer)"
         Write-Output "  Thumbprint   : $($item.signerThumbprint)"
         Write-Output "  CompanyName  : $($item.companyName)"
         Write-Output "  ProductName  : $($item.productName)"

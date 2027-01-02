@@ -262,6 +262,7 @@ jobs:
         env:
           WIN_CSC_LINK: ${{ secrets.WIN_CSC_LINK }}
           WIN_EXPECTED_PUBLISHER: ${{ vars.WIN_EXPECTED_PUBLISHER }}
+          WIN_EXPECTED_ISSUER: ${{ vars.WIN_EXPECTED_ISSUER }}
         run: |
           $ErrorActionPreference = 'Stop'
           New-Item -ItemType Directory -Force -Path desktop/release-assets | Out-Null
@@ -278,6 +279,9 @@ jobs:
             $args.RequireTimestamp = $true
             if (-not [string]::IsNullOrWhiteSpace($env:WIN_EXPECTED_PUBLISHER)) {
               $args.ExpectedPublisher = $env:WIN_EXPECTED_PUBLISHER
+            }
+            if (-not [string]::IsNullOrWhiteSpace($env:WIN_EXPECTED_ISSUER)) {
+              $args.ExpectedIssuer = $env:WIN_EXPECTED_ISSUER
             }
           } else {
             $args.AllowUnsignedDev = $true
@@ -434,6 +438,29 @@ jobs:
             --certificate-oidc-issuer "$EXPECTED_OIDC_ISSUER" \
             --certificate-identity "$EXPECTED_IDENTITY"
 
+          # Negative checks: ensure tampered checksums and wrong workflow identities are rejected
+          TMP_TAMPERED="${RUNNER_TEMP}/SHA256SUMS.tampered.txt"
+          cp release-bundle/SHA256SUMS.txt "$TMP_TAMPERED"
+          printf '\n# tampered\n' >> "$TMP_TAMPERED"
+          if cosign verify-blob "$TMP_TAMPERED" \
+            --bundle release-bundle/SHA256SUMS.txt.sigstore.json \
+            --certificate-oidc-issuer "$EXPECTED_OIDC_ISSUER" \
+            --certificate-identity "$EXPECTED_IDENTITY" >/dev/null 2>&1; then
+            echo "::error::Cosign unexpectedly accepted a tampered SHA256SUMS.txt!"
+            rm -f "$TMP_TAMPERED"
+            exit 1
+          fi
+          rm -f "$TMP_TAMPERED"
+
+          WRONG_IDENTITY="https://github.com/themechanicx/allgood/.github/workflows/ci.yml@${WORKFLOW_REF}"
+          if cosign verify-blob release-bundle/SHA256SUMS.txt \
+            --bundle release-bundle/SHA256SUMS.txt.sigstore.json \
+            --certificate-oidc-issuer "$EXPECTED_OIDC_ISSUER" \
+            --certificate-identity "$WRONG_IDENTITY" >/dev/null 2>&1; then
+            echo "::error::Cosign unexpectedly accepted an invalid workflow identity!"
+            exit 1
+          fi
+
           for artifact in \
             AllGood-Android.apk \
             AllGood-Windows-Setup.exe \
@@ -470,7 +497,14 @@ jobs:
             echo "::error::GitHub Release ${RELEASE_TAG} already exists. Refusing to overwrite existing release assets."
             exit 1
           fi
+          WIN_STATUS="Unsigned (no Authenticode certificate configured in CI)"
+          if [ -f release-publish/windows-signing-status.json ]; then
+            WIN_VALID=$(node -e "const fs=require('node:fs'); const j=JSON.parse(fs.readFileSync('release-publish/windows-signing-status.json','utf8')); console.log(j.allValid === true ? 'true' : 'false');")
+            if [ "$WIN_VALID" = "true" ]; then
+              WIN_STATUS="Authenticode-signed and RFC 3161 timestamped"
+            fi
+          fi
           gh release create "$RELEASE_TAG" release-publish/* \
             --title "allgood? ${RELEASE_TAG}" \
-            --notes "Official allgood? ${RELEASE_TAG} release with unified SHA256SUMS.txt, keyless Sigstore Cosign bundle, and GitHub Actions build provenance attestations. Verify binaries with: gh attestation verify <file> -R themechanicx/allgood --signer-workflow themechanicx/allgood/.github/workflows/release.yml" \
+            --notes "Official allgood? ${RELEASE_TAG} release with unified SHA256SUMS.txt, keyless Sigstore Cosign bundle, and GitHub Actions build provenance attestations. Windows EXE status: ${WIN_STATUS}. Verify binaries with: gh attestation verify <file> -R themechanicx/allgood --signer-workflow themechanicx/allgood/.github/workflows/release.yml" \
             --latest

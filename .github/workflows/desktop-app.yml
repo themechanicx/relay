@@ -97,6 +97,7 @@ jobs:
         env:
           WIN_CSC_LINK: ${{ secrets.WIN_CSC_LINK }}
           WIN_EXPECTED_PUBLISHER: ${{ vars.WIN_EXPECTED_PUBLISHER }}
+          WIN_EXPECTED_ISSUER: ${{ vars.WIN_EXPECTED_ISSUER }}
         run: |
           $ErrorActionPreference = 'Stop'
           New-Item -ItemType Directory -Force -Path desktop/release-assets | Out-Null
@@ -113,6 +114,9 @@ jobs:
             $args.RequireTimestamp = $true
             if (-not [string]::IsNullOrWhiteSpace($env:WIN_EXPECTED_PUBLISHER)) {
               $args.ExpectedPublisher = $env:WIN_EXPECTED_PUBLISHER
+            }
+            if (-not [string]::IsNullOrWhiteSpace($env:WIN_EXPECTED_ISSUER)) {
+              $args.ExpectedIssuer = $env:WIN_EXPECTED_ISSUER
             }
           } else {
             $args.AllowUnsignedDev = $true
