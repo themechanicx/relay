@@ -8,6 +8,8 @@ import { fileURLToPath } from 'node:url';
 export const EXPECTED_REPO = 'themechanicx/allgood';
 export const EXPECTED_WORKFLOW_PATH = '.github/workflows/release.yml';
 export const EXPECTED_OIDC_ISSUER = 'https://token.actions.githubusercontent.com';
+export const EXPECTED_ANDROID_CERT_SHA256 =
+  '4c9f6d0667961a7ffcdce900bafa48ab6e8904e5cfd79bc37e283fa535c51ead';
 
 export const CANONICAL_BINARY_ARTIFACTS = [
   'AllGood-Android.apk',
@@ -114,12 +116,22 @@ function parseCliArgs(argv) {
     verifyDir: '',
     tag: '',
     runLiveTools: false,
+    verifyAndroid: false,
+    verifyWindows: false,
+    allowUnsignedWindows: false,
+    verifyWingetDir: '',
+    expectedVersionCode: '',
   };
   for (let i = 0; i < argv.length; i += 1) {
     const token = argv[i];
     if (token === '--verify-dir') args.verifyDir = argv[++i] ?? '';
     else if (token === '--tag') args.tag = argv[++i] ?? '';
     else if (token === '--run-live-tools') args.runLiveTools = true;
+    else if (token === '--verify-android') args.verifyAndroid = true;
+    else if (token === '--verify-windows') args.verifyWindows = true;
+    else if (token === '--allow-unsigned-windows') args.allowUnsignedWindows = true;
+    else if (token === '--verify-winget') args.verifyWingetDir = argv[++i] ?? '';
+    else if (token === '--expected-version-code') args.expectedVersionCode = argv[++i] ?? '';
     else throw new Error(`Unknown argument: ${token}`);
   }
   return args;
@@ -128,13 +140,19 @@ function parseCliArgs(argv) {
 function main() {
   const args = parseCliArgs(process.argv.slice(2));
   if (!args.verifyDir || !args.tag) {
-    throw new Error('Usage: verify-release-integrity.mjs --verify-dir <dir> --tag <vX.Y.Z> [--run-live-tools]');
+    throw new Error(
+      'Usage: verify-release-integrity.mjs --verify-dir <dir> --tag <vX.Y.Z> [--verify-android] [--verify-windows [--allow-unsigned-windows]] [--verify-winget <dir>] [--run-live-tools]',
+    );
   }
   if (!SEMVER_TAG_RE.test(args.tag)) {
     throw new Error(`Invalid release tag '${args.tag}'; expected vMAJOR.MINOR.PATCH.`);
   }
 
+  const version = args.tag.slice(1);
   const dir = path.resolve(args.verifyDir);
+  const scriptDir = path.dirname(fileURLToPath(import.meta.url));
+
+  // 1. Canonical 8-asset completeness
   for (const name of CANONICAL_RELEASE_ARTIFACTS) {
     const full = path.join(dir, name);
     if (!existsSync(full)) {
@@ -142,17 +160,83 @@ function main() {
     }
   }
 
-  const checksumsScript = path.resolve(path.dirname(fileURLToPath(import.meta.url)), 'generate-checksums.mjs');
-  execFileSync(process.execPath, [checksumsScript, '--dir', dir, '--out', path.join(dir, 'SHA256SUMS.txt'), '--verify'], {
-    stdio: 'inherit',
-  });
+  // 2. SHA-256 checksum integrity
+  const checksumsScript = path.resolve(scriptDir, 'generate-checksums.mjs');
+  execFileSync(
+    process.execPath,
+    [checksumsScript, '--dir', dir, '--out', path.join(dir, 'SHA256SUMS.txt'), '--verify'],
+    { stdio: 'inherit' },
+  );
 
+  // 3. Sigstore bundle JSON schema validation
   const bundleRaw = readFileSync(path.join(dir, 'SHA256SUMS.txt.sigstore.json'), 'utf8');
   const bundleCheck = validateSigstoreBundleJson(bundleRaw);
   if (!bundleCheck.valid) {
     throw new Error(`Invalid Sigstore bundle: ${bundleCheck.errors.join('; ')}`);
   }
 
+  // 4. Optional Android APK signature & fingerprint verification
+  if (args.verifyAndroid) {
+    const androidScript = path.resolve(scriptDir, 'verify-android-apk.mjs');
+    const androidArgs = [
+      androidScript,
+      '--apk',
+      path.join(dir, 'AllGood-Android.apk'),
+      '--require-release-signature',
+      '--expected-cert-sha256',
+      EXPECTED_ANDROID_CERT_SHA256,
+      '--expected-version-name',
+      version,
+      '--forbid-permissions',
+      'android.permission.SYSTEM_ALERT_WINDOW',
+    ];
+    if (args.expectedVersionCode) {
+      androidArgs.push('--expected-version-code', args.expectedVersionCode);
+    }
+    execFileSync(process.execPath, androidArgs, { stdio: 'inherit' });
+  }
+
+  // 5. Optional Windows Authenticode signature verification
+  if (args.verifyWindows && process.platform === 'win32') {
+    const psScript = path.resolve(scriptDir, 'verify-windows-signature.ps1');
+    const exes = `${path.join(dir, 'AllGood-Windows-Setup.exe')},${path.join(dir, 'AllGood-Windows-Portable.exe')}`;
+    const psArgs = [
+      '-NoProfile',
+      '-ExecutionPolicy',
+      'Bypass',
+      '-File',
+      psScript,
+      '-Paths',
+      exes,
+    ];
+    if (args.allowUnsignedWindows) {
+      psArgs.push('-AllowUnsignedDev');
+    } else {
+      psArgs.push('-RequireValid', '-RequireTimestamp');
+    }
+    execFileSync('powershell.exe', psArgs, { stdio: 'inherit' });
+  }
+
+  // 6. Optional WinGet manifest hash consistency check
+  if (args.verifyWingetDir) {
+    const wingetScript = path.resolve(scriptDir, 'sync-winget-manifest.mjs');
+    execFileSync(
+      process.execPath,
+      [
+        wingetScript,
+        '--check-guard',
+        '--manifest-dir',
+        path.resolve(args.verifyWingetDir),
+        '--sums-file',
+        path.join(dir, 'SHA256SUMS.txt'),
+        '--from-release',
+        args.tag,
+      ],
+      { stdio: 'inherit' },
+    );
+  }
+
+  // 7. Optional live Cosign + GitHub provenance verification
   if (args.runLiveTools) {
     const identity = buildExpectedCosignIdentity({
       repo: EXPECTED_REPO,

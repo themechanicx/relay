@@ -165,7 +165,11 @@ test('All GitHub workflows parse cleanly, pin 40-char SHAs, and enforce least-pr
   // Pinned upgraded v4.2.2 attest & v4.1.4 cosign
   assert.match(releaseRaw, /actions\/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8/);
   assert.match(releaseRaw, /sigstore\/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab/);
-  // Missing-credential fail-closed checks
+  // Missing-credential & issuer checks
+  assert.match(releaseRaw, /WIN_EXPECTED_ISSUER/);
+  assert.match(releaseRaw, /Cosign unexpectedly accepted a tampered SHA256SUMS\.txt/);
+  assert.match(releaseRaw, /Cosign unexpectedly accepted an invalid workflow identity/);
+  assert.match(releaseRaw, /windows-signing-status\.json/);
   assert.match(releaseRaw, /ANDROID_KEYSTORE_BASE64/);
   assert.match(releaseRaw, /ANDROID_KEYSTORE_PASSWORD/);
   assert.match(releaseRaw, /ANDROID_KEY_ALIAS/);
@@ -469,6 +473,44 @@ test('Windows signature verification script rejects mutually exclusive flags and
       { encoding: 'utf8' },
     );
     assert.notEqual(badPe.status, 0);
+
+    // -Json output must expose signerIssuer and isSelfSigned fields
+    const jsonRun = spawnSync(
+      'powershell.exe',
+      [
+        '-NoProfile',
+        '-ExecutionPolicy',
+        'Bypass',
+        '-File',
+        psScript,
+        '-Paths',
+        fakeExe,
+        '-AllowUnsignedDev',
+        '-Json',
+      ],
+      { encoding: 'utf8' },
+    );
+    assert.ok(jsonRun.stdout.includes('"signerIssuer"'));
+    assert.ok(jsonRun.stdout.includes('"isSelfSigned"'));
+
+    // -ExpectedIssuer must fail on unsigned binary
+    const issuerFail = spawnSync(
+      'powershell.exe',
+      [
+        '-NoProfile',
+        '-ExecutionPolicy',
+        'Bypass',
+        '-File',
+        psScript,
+        '-Paths',
+        fakeExe,
+        '-AllowUnsignedDev',
+        '-ExpectedIssuer',
+        'DigiCert',
+      ],
+      { encoding: 'utf8' },
+    );
+    assert.notEqual(issuerFail.status, 0);
   } finally {
     rmSync(tmp, { recursive: true, force: true });
   }
@@ -549,4 +591,92 @@ test('License draft, third-party notices, and version parity across platforms ar
   assert.match(gradleRaw, /versionName\s*=\s*"1\.2\.3"/);
   assert.match(downloadsRaw, /export const RELEASE_TAG = 'v1\.2\.3'/);
   assert.equal(wingetVer.PackageVersion, '1.2.3');
+});
+
+test('Windows code signing guide exists and unified verify-release-integrity enforces all canonical assets and WinGet consistency', () => {
+  const guide = readFileSync(path.join(ROOT_DIR, 'docs', 'WINDOWS_CODE_SIGNING.md'), 'utf8');
+  for (const section of [
+    'OV vs EV',
+    'PFX/P12',
+    'WIN_CSC_LINK',
+    'RFC 3161',
+    'Certificate Rotation',
+    'SignPath Foundation',
+    'Actual Remaining Costs',
+  ]) {
+    assert.ok(guide.includes(section), `Missing section in WINDOWS_CODE_SIGNING.md: ${section}`);
+  }
+
+  const tmp = mkdtempSync(path.join(os.tmpdir(), 'allgood-unified-verify-'));
+  const tmpWinget = mkdtempSync(path.join(os.tmpdir(), 'allgood-winget-verify-'));
+  const sumsScript = path.join(ROOT_DIR, 'scripts', 'release', 'generate-checksums.mjs');
+  const integrityScript = path.join(ROOT_DIR, 'scripts', 'release', 'verify-release-integrity.mjs');
+  try {
+    const binaries = [
+      'AllGood-Android.apk',
+      'AllGood-Windows-Setup.exe',
+      'AllGood-Windows-Portable.exe',
+      'AllGood-Linux.AppImage',
+      'AllGood-macOS.dmg',
+      'AllGood-macOS.zip',
+    ];
+    for (const b of binaries) {
+      writeFileSync(path.join(tmp, b), `synthetic-${b}`);
+    }
+    execFileSync(process.execPath, [
+      sumsScript,
+      '--dir',
+      tmp,
+      '--out',
+      path.join(tmp, 'SHA256SUMS.txt'),
+      '--files',
+      binaries.join(','),
+    ]);
+    writeFileSync(
+      path.join(tmp, 'SHA256SUMS.txt.sigstore.json'),
+      JSON.stringify({
+        mediaType: 'application/vnd.dev.sigstore.bundle.v0.3+json',
+        verificationMaterial: { certificate: { rawBytes: 'AAAA' } },
+        messageSignature: { signature: 'BBBB' },
+      }),
+    );
+
+    const sumsText = readFileSync(path.join(tmp, 'SHA256SUMS.txt'), 'utf8');
+    const setupHash = extractHashFromSha256Sums(sumsText, 'AllGood-Windows-Setup.exe');
+    const baseInstaller = readFileSync(
+      path.join(ROOT_DIR, 'packaging', 'winget', 'manifests', 'a', 'AllGood', 'AllGood', '1.2.3', 'AllGood.AllGood.installer.yaml'),
+      'utf8',
+    );
+    writeFileSync(
+      path.join(tmpWinget, 'AllGood.AllGood.installer.yaml'),
+      updateWingetInstallerYaml(baseInstaller, { sha256Upper: setupHash, releaseTag: 'v1.2.3' }),
+    );
+
+    const okRun = spawnSync(
+      process.execPath,
+      [
+        integrityScript,
+        '--verify-dir',
+        tmp,
+        '--tag',
+        'v1.2.3',
+        '--verify-winget',
+        tmpWinget,
+      ],
+      { encoding: 'utf8' },
+    );
+    assert.equal(okRun.status, 0, okRun.stderr);
+
+    // Tamper one binary and assert unified verifier fails
+    writeFileSync(path.join(tmp, 'AllGood-Linux.AppImage'), 'tampered');
+    const failRun = spawnSync(
+      process.execPath,
+      [integrityScript, '--verify-dir', tmp, '--tag', 'v1.2.3'],
+      { encoding: 'utf8' },
+    );
+    assert.notEqual(failRun.status, 0);
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+    rmSync(tmpWinget, { recursive: true, force: true });
+  }
 });
