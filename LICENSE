@@ -1,0 +1,63 @@
+ALLGOOD PROPRIETARY LICENSE — DRAFT (PENDING COPYRIGHT OWNER CONFIRMATION)
+
+Status: DRAFT — OWNER APPROVAL REQUIRED BEFORE PUBLICATION
+Repository: https://github.com/themechanicx/allgood
+Copyright (c) 2027 [COPYRIGHT OWNER LEGAL NAME / ENTITY — CONFIRM BEFORE PUBLICATION] (AllGood)
+All rights reserved.
+
+-------------------------------------------------------------------------------
+IMPORTANT NOTICE
+-------------------------------------------------------------------------------
+This repository currently contains no prior open-source licensing grant.
+Accordingly, this draft defaults to proprietary ("All Rights Reserved")
+terms strictly for AllGood-owned source code, documentation, branding, icons,
+and original media assets until the copyright owner explicitly confirms the
+owner legal name/entity above or replaces this file with an approved license.
+
+Do NOT assume this project is MIT, Apache-2.0, GPL, or another OSI-approved
+open-source license unless and until the copyright owner executes that change.
+
+-------------------------------------------------------------------------------
+1. OWNERSHIP & GRANT
+-------------------------------------------------------------------------------
+Subject to Section 2 (Third-Party Components), all rights, title, and interest
+in and to the original AllGood source code, architecture, brand assets, logos,
+sounds, and documentation (collectively, the "Software") are reserved by the
+copyright owner listed above.
+
+No license is granted to copy, modify, merge, publish, distribute, sublicense,
+create derivative works from, or sell copies of the Software without prior
+written permission from the copyright owner, except where expressly permitted
+by mandatory applicable law or by the Terms of Service governing authorized
+end-user use of official AllGood applications and services.
+
+-------------------------------------------------------------------------------
+2. THIRD-PARTY COMPONENTS
+-------------------------------------------------------------------------------
+The copyright owner makes NO claim of exclusive ownership over any third-party
+open-source or proprietary dependencies, SDKs, fonts, icons, or libraries
+used by the Software (including but not limited to npm/pnpm packages, Electron,
+AndroidX, Google Material Components, Firebase Messaging SDK, JUnit, Inter font,
+and Lucide icons).
+
+All third-party components remain licensed solely under their respective
+upstream licenses as cataloged in THIRD_PARTY_NOTICES.md and
+docs/compliance/license-inventory.json.
+
+-------------------------------------------------------------------------------
+3. NO WARRANTY
+-------------------------------------------------------------------------------
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE, AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+COPYRIGHT OWNER BE LIABLE FOR ANY CLAIM, DAMAGES, OR OTHER LIABILITY, WHETHER
+IN AN ACTION OF CONTRACT, TORT, OR OTHERWISE, ARISING FROM, OUT OF, OR IN
+CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
+-------------------------------------------------------------------------------
+4. OPTIONAL FUTURE OPEN-SOURCE TRANSITION
+-------------------------------------------------------------------------------
+If the copyright owner chooses to pursue free OSS code signing (SignPath
+Foundation), IzzyOnDroid, F-Droid, or Flathub distribution, the owner must
+explicitly select and commit an OSI-approved license (replacing this draft)
+and confirm contributor rights to all AllGood-owned files.
