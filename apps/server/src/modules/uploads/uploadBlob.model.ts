@@ -7,6 +7,8 @@ export interface IUploadBlob {
   data: Buffer;
   ownerId: string;
   fileName: string;
+  referencedAt: Date | null;
+  expiresAt: Date | null;
   createdAt: Date;
 }
 
@@ -42,11 +44,22 @@ const uploadBlobSchema = new Schema<IUploadBlob, UploadBlobModel>(
       required: true,
       default: 'file',
     },
+    referencedAt: {
+      type: Date,
+      default: null,
+    },
+    expiresAt: {
+      type: Date,
+      default: null,
+    },
   },
   {
     timestamps: { createdAt: true, updatedAt: false },
   },
 );
+
+uploadBlobSchema.index({ ownerId: 1, createdAt: -1 });
+uploadBlobSchema.index({ referencedAt: 1, expiresAt: 1 });
 
 export const UploadBlob: UploadBlobModel =
   (mongoose.models.UploadBlob as UploadBlobModel | undefined) ??

@@ -16,6 +16,42 @@ export const R2_MAX_AVATAR_BYTES = 5 * 1024 * 1024;
 export const LOCAL_MAX_FILE_BYTES = 10 * 1024 * 1024;
 export const LOCAL_MAX_AVATAR_BYTES = 2 * 1024 * 1024;
 
+export const DEFAULT_ORPHAN_UPLOAD_TTL_SECONDS = 24 * 60 * 60;
+export const DEFAULT_LOCAL_USER_QUOTA_BYTES = 100 * 1024 * 1024;
+export const DEFAULT_R2_USER_QUOTA_BYTES = 500 * 1024 * 1024;
+export const DEFAULT_USER_MAX_ORPHANS = 20;
+export const DEFAULT_LOCAL_PLATFORM_MAX_BYTES = 350 * 1024 * 1024;
+
+function readPositiveIntEnv(name: string, fallback: number): number {
+  const raw = process.env[name];
+  if (!raw || !/^\d+$/.test(raw.trim())) return fallback;
+  const parsed = Number.parseInt(raw.trim(), 10);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback;
+}
+
+export function getOrphanUploadTtlMs(): number {
+  return readPositiveIntEnv('UPLOAD_ORPHAN_TTL_SECONDS', DEFAULT_ORPHAN_UPLOAD_TTL_SECONDS) * 1000;
+}
+
+export function getUserUploadQuotaBytes(mode: 'r2' | 'local'): number {
+  return readPositiveIntEnv(
+    'UPLOAD_USER_QUOTA_BYTES',
+    mode === 'r2' ? DEFAULT_R2_USER_QUOTA_BYTES : DEFAULT_LOCAL_USER_QUOTA_BYTES,
+  );
+}
+
+export function getUserMaxOrphanUploads(): number {
+  return readPositiveIntEnv('UPLOAD_USER_MAX_ORPHANS', DEFAULT_USER_MAX_ORPHANS);
+}
+
+export function getPlatformUploadMaxBytes(mode: 'r2' | 'local'): number {
+  const raw = process.env.UPLOAD_PLATFORM_MAX_BYTES;
+  if (raw !== undefined && /^\d+$/.test(raw.trim())) {
+    return Number.parseInt(raw.trim(), 10);
+  }
+  return mode === 'r2' ? 0 : DEFAULT_LOCAL_PLATFORM_MAX_BYTES;
+}
+
 const IMAGE_MIMES = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/gif']);
 const VIDEO_MIMES = new Set(['video/mp4', 'video/webm', 'video/quicktime']);
 const AUDIO_MIMES = new Set([
@@ -151,6 +187,8 @@ export interface StorageService {
   getDownloadUrl(key: string, opts?: { expiresInSeconds?: number }): Promise<string>;
   getDownloadUrls(keys: string[]): Promise<Map<string, string>>;
   deleteKeys(keys: string[]): Promise<void>;
+  markReferenced(keys: string[]): Promise<void>;
+  assertQuotaAvailable(userId: string, incomingBytes: number): Promise<void>;
   verifyLocalSignature(params: VerifyLocalSigParams): boolean;
 }
 
@@ -295,6 +333,76 @@ export function createStorageService(config: StorageConfig): StorageService {
     return result;
   }
 
+  async function markReferenced(keys: string[]): Promise<void> {
+    if (s3Client) return;
+    const valid = Array.from(new Set(keys.filter((k) => isValidStorageKey(k))));
+    if (valid.length === 0) return;
+    await UploadBlob.updateMany(
+      { key: { $in: valid } },
+      { $set: { referencedAt: new Date(), expiresAt: null } },
+    ).exec();
+  }
+
+  async function assertQuotaAvailable(userId: string, incomingBytes: number): Promise<void> {
+    if (s3Client) return;
+    const ownerId = userId.toLowerCase();
+    const userQuotaBytes = getUserUploadQuotaBytes('local');
+    const maxOrphans = getUserMaxOrphanUploads();
+    const platformMaxBytes = getPlatformUploadMaxBytes('local');
+
+    const [userUsageRows, platformUsageRows] = await Promise.all([
+      UploadBlob.aggregate<{ totalBytes: number; orphanCount: number }>([
+        { $match: { ownerId } },
+        {
+          $group: {
+            _id: null,
+            totalBytes: { $sum: '$size' },
+            orphanCount: {
+              $sum: {
+                $cond: [{ $eq: ['$referencedAt', null] }, 1, 0],
+              },
+            },
+          },
+        },
+      ]).exec(),
+      platformMaxBytes > 0
+        ? UploadBlob.aggregate<{ totalBytes: number }>([
+            {
+              $group: {
+                _id: null,
+                totalBytes: { $sum: '$size' },
+              },
+            },
+          ]).exec()
+        : Promise.resolve([]),
+    ]);
+
+    const userTotalBytes = userUsageRows[0]?.totalBytes ?? 0;
+    const userOrphanCount = userUsageRows[0]?.orphanCount ?? 0;
+    if (userOrphanCount >= maxOrphans) {
+      throw new HttpError(
+        429,
+        'ORPHAN_UPLOAD_LIMIT',
+        'Too many unattached uploads pending; wait or attach existing uploads first',
+      );
+    }
+    if (userTotalBytes + incomingBytes > userQuotaBytes) {
+      throw new HttpError(
+        413,
+        'STORAGE_QUOTA_EXCEEDED',
+        'Per-user storage quota exceeded',
+      );
+    }
+    const platformTotalBytes = platformUsageRows[0]?.totalBytes ?? 0;
+    if (platformMaxBytes > 0 && platformTotalBytes + incomingBytes > platformMaxBytes) {
+      throw new HttpError(
+        507,
+        'PLATFORM_STORAGE_FULL',
+        'Temporary media storage capacity reached; configure object storage (R2)',
+      );
+    }
+  }
+
   async function presignUpload(input: {
     userId: string;
     kind: UploadKind;
@@ -312,6 +420,8 @@ export function createStorageService(config: StorageConfig): StorageService {
       const maxMb = Math.round((maxBytes / (1024 * 1024)) * 10) / 10;
       throw new HttpError(400, 'FILE_TOO_LARGE', `File exceeds the ${maxMb} MB limit`);
     }
+
+    await assertQuotaAvailable(input.userId, input.size);
 
     const ext = EXT_BY_MIME[mime] ?? 'bin';
     const key = `${input.kind}s/${input.userId.toLowerCase()}/${crypto.randomUUID()}.${ext}`;
@@ -387,6 +497,8 @@ export function createStorageService(config: StorageConfig): StorageService {
     getDownloadUrl,
     getDownloadUrls,
     deleteKeys,
+    markReferenced,
+    assertQuotaAvailable,
     verifyLocalSignature,
   };
 }

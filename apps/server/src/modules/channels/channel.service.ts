@@ -317,6 +317,9 @@ export function createChannelService({
       reactions: [],
       publishAt,
     });
+    if (input.mediaKey && storage) {
+      await storage.markReferenced([input.mediaKey]).catch(() => undefined);
+    }
     await Channel.updateOne({ _id: ch._id }, { $inc: { postsCount: 1 } }).exec();
     const [dto] = await toPostDTOs([doc]);
     return dto!;

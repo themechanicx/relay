@@ -88,6 +88,7 @@ const storySchema = new Schema<IStory, StoryModel>(
 );
 
 storySchema.index({ expiresAt: 1 }, { expireAfterSeconds: 3600 });
+storySchema.index({ mediaKey: 1 }, { sparse: true });
 
 export const Story: StoryModel =
   (mongoose.models.Story as StoryModel | undefined) ??

@@ -562,6 +562,10 @@ export function createMessageService(deps: MessageServiceDeps = {}): MessageServ
       throw err;
     }
 
+    if (input.attachment?.key && storage) {
+      await storage.markReferenced([input.attachment.key]).catch(() => undefined);
+    }
+
     const clearSenderMarkedUnread = Boolean(
       senderOid && input.type !== 'system' && input.type !== 'call',
     );

@@ -20,6 +20,7 @@ import { createDemoBot, type DemoBot } from './modules/demo/bot.js';
 import { runCleanup, scheduleCleanup } from './modules/demo/cleanup.js';
 import { createMessageService } from './modules/messages/message.service.js';
 import { createPushService, type PushService } from './modules/push/push.service.js';
+import { cleanupOrphanUploads } from './modules/uploads/uploadCleanup.js';
 import { User } from './modules/users/user.model.js';
 import { createSocketEmitter } from './realtime/emitter.js';
 import { registerRealtimeHandlers } from './realtime/handlers/index.js';
@@ -154,6 +155,7 @@ export async function startServer(deps: StartServerDeps = {}): Promise<{
   let ephemeralTimer: ReturnType<typeof setInterval> | undefined;
   let scheduledTimer: ReturnType<typeof setInterval> | undefined;
   let reminderTimer: ReturnType<typeof setInterval> | undefined;
+  let orphanUploadTimer: ReturnType<typeof setInterval> | undefined;
   let storage: StorageService | undefined;
 
   try {
@@ -172,6 +174,11 @@ export async function startServer(deps: StartServerDeps = {}): Promise<{
       signingSecret: config.JWT_REFRESH_SECRET,
     });
     logger.info({ storageMode: storage.mode }, 'Storage service initialized');
+    if (isProd && storage.mode === 'local') {
+      logger.warn(
+        'Production server is using local MongoDB UploadBlob storage. Configure Cloudflare R2 (R2_ENDPOINT, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY, R2_BUCKET) for production binary object storage.',
+      );
+    }
 
     const iceService = createIceService({
       meteredAppName: config.METERED_APP_NAME,
@@ -510,6 +517,19 @@ export async function startServer(deps: StartServerDeps = {}): Promise<{
     }, 15_000);
     reminderTimer.unref?.();
 
+    orphanUploadTimer = setInterval(() => {
+      void (async () => {
+        if (!(await acquireRedisLease(redis, 'sweep:orphan-uploads', 14 * 60_000))) return;
+        const result = await cleanupOrphanUploads(new Date(), storage);
+        if (result.deleted > 0 || result.promoted > 0) {
+          logger.info(result, 'Orphan upload sweep completed');
+        }
+      })().catch((err: unknown) => {
+        logger.error({ err }, 'Orphan upload sweep failed');
+      });
+    }, 15 * 60_000);
+    orphanUploadTimer.unref?.();
+
     logger.info({ port: config.PORT, env: config.NODE_ENV }, 'allgood? server listening');
   } catch (err) {
     bot?.stop();
@@ -518,6 +538,7 @@ export async function startServer(deps: StartServerDeps = {}): Promise<{
     if (ephemeralTimer) clearInterval(ephemeralTimer);
     if (scheduledTimer) clearInterval(scheduledTimer);
     if (reminderTimer) clearInterval(reminderTimer);
+    if (orphanUploadTimer) clearInterval(orphanUploadTimer);
     await pushService?.close?.().catch((closeErr: unknown) => {
       logger.error({ err: closeErr }, 'Error closing push service after startup failure');
     });
@@ -552,6 +573,7 @@ export async function startServer(deps: StartServerDeps = {}): Promise<{
       if (ephemeralTimer) clearInterval(ephemeralTimer);
       if (scheduledTimer) clearInterval(scheduledTimer);
       if (reminderTimer) clearInterval(reminderTimer);
+      if (orphanUploadTimer) clearInterval(orphanUploadTimer);
       // Close local SSE streams BEFORE closing HTTP/Socket.IO so active /api/push/stream
       // connections end immediately instead of deadlocking httpServer.close() until forceTimer.
       await pushService?.close?.();

@@ -343,6 +343,10 @@ export function createStoryService({
       reactions: [],
     });
 
+    if (input.mediaKey && storage) {
+      await storage.markReferenced([input.mediaKey]).catch(() => undefined);
+    }
+
     // Notify privately mentioned users via DM.
     if (doc.mentionedUserIds.length > 0 && !channelOid) {
       for (const targetOid of doc.mentionedUserIds) {

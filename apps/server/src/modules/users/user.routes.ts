@@ -37,6 +37,8 @@ import { Bot } from '../bots/bot.model.js';
 import { BroadcastList } from '../broadcasts/broadcast.model.js';
 import { BusinessProfile } from '../business/business.model.js';
 import { CallLink } from '../calls/callLink.model.js';
+import { Channel } from '../channels/channel.model.js';
+import { ChannelPost } from '../channels/channelPost.model.js';
 import { Conversation } from '../conversations/conversation.model.js';
 import type { ConversationService } from '../conversations/conversation.service.js';
 import { DeviceKey } from '../keys/deviceKey.model.js';
@@ -48,6 +50,7 @@ import { AuditLog } from '../safety/auditLog.model.js';
 import { areUsersBlocked } from '../safety/blocks.js';
 import type { PushService } from '../push/push.service.js';
 import { Story } from '../stories/story.model.js';
+import { UploadBlob } from '../uploads/uploadBlob.model.js';
 import { PhoneInvite } from './phoneInvite.model.js';
 import { sanitizePeerUser, User } from './user.model.js';
 import { UserBackup } from './userBackup.model.js';
@@ -302,6 +305,9 @@ export function createUserRouter({
       }
       if (prevAvatarToDelete && storage) {
         await storage.deleteKeys([prevAvatarToDelete]).catch(() => undefined);
+      }
+      if (input.avatarKey && storage) {
+        await storage.markReferenced([input.avatarKey]).catch(() => undefined);
       }
       const avatarUrl =
         user.avatarKey && storage ? await storage.getDownloadUrl(user.avatarKey) : null;
@@ -1091,7 +1097,32 @@ export function createUserRouter({
       }
 
       const avatarKey = user.avatarKey;
-      const ownedBots = await Bot.find({ ownerId: actorOid }, { botUserId: 1 }).lean();
+      const actorHex = actorOid.toString().toLowerCase();
+      const [ownedBots, userStories, userMsgsWithMedia, userPosts, userChannels, ownedBlobs] =
+        await Promise.all([
+          Bot.find({ ownerId: actorOid }, { botUserId: 1 }).lean(),
+          Story.find({ authorId: actorOid, mediaKey: { $ne: null } }, { mediaKey: 1 }).lean(),
+          Message.find(
+            { senderId: actorOid, 'attachment.key': { $type: 'string' } },
+            { _id: 1, 'attachment.key': 1 },
+          ).lean(),
+          ChannelPost.find({ authorId: actorOid, mediaKey: { $ne: null } }, { mediaKey: 1 }).lean(),
+          Channel.find({ ownerId: actorOid, avatarKey: { $ne: null } }, { avatarKey: 1 }).lean(),
+          UploadBlob.find({ ownerId: actorHex }, { key: 1 }).lean(),
+        ]);
+
+      const mediaKeysToDelete = Array.from(
+        new Set(
+          [
+            avatarKey,
+            ...userStories.map((s) => s.mediaKey),
+            ...userMsgsWithMedia.map((m) => m.attachment?.key),
+            ...userPosts.map((p) => p.mediaKey),
+            ...userChannels.map((c) => c.avatarKey),
+            ...ownedBlobs.map((b) => b.key),
+          ].filter((k): k is string => typeof k === 'string' && k.length > 0),
+        ),
+      );
 
       await Promise.all([
         RefreshToken.deleteMany({ userId: actorOid }),
@@ -1104,6 +1135,22 @@ export function createUserRouter({
         CallLink.deleteMany({ createdBy: actorOid }),
         BusinessProfile.deleteMany({ userId: actorOid }),
         Story.deleteMany({ authorId: actorOid }),
+        ChannelPost.updateMany(
+          { authorId: actorOid, mediaKey: { $ne: null } },
+          { $set: { mediaKey: null, mediaMime: null, mediaName: null } },
+        ),
+        Channel.updateMany(
+          { ownerId: actorOid, avatarKey: { $ne: null } },
+          { $set: { avatarKey: null } },
+        ),
+        ...(userMsgsWithMedia.length > 0
+          ? [
+              Message.updateMany(
+                { _id: { $in: userMsgsWithMedia.map((m) => m._id) } },
+                { $set: { attachment: null } },
+              ),
+            ]
+          : []),
         Bot.deleteMany({ ownerId: actorOid }),
         ...(ownedBots.length > 0
           ? [User.deleteMany({ _id: { $in: ownedBots.map((b) => b.botUserId) } })]
@@ -1138,9 +1185,10 @@ export function createUserRouter({
       );
       await Conversation.deleteMany({ members: { $size: 0 } });
 
-      if (avatarKey && storage) {
-        await storage.deleteKeys([avatarKey]).catch(() => undefined);
+      if (mediaKeysToDelete.length > 0 && storage) {
+        await storage.deleteKeys(mediaKeysToDelete).catch(() => undefined);
       }
+      await UploadBlob.deleteMany({ ownerId: actorHex }).catch(() => undefined);
 
       // India DPDP Rules 6(1)(e) & 8(3): preserve security/processing logs for 1 year with TTL auto-purge.
       const oneYearFromNow = new Date(Date.now() + 365 * 24 * 60 * 60 * 1000);

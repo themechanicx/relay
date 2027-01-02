@@ -461,6 +461,10 @@ messageSchema.index(
   { unique: true, partialFilterExpression: { sequence: { $type: 'number' } } },
 );
 messageSchema.index({ 'ephemeral.expiresAt': 1 }, { sparse: true });
+messageSchema.index(
+  { 'attachment.key': 1 },
+  { partialFilterExpression: { 'attachment.key': { $type: 'string' } } },
+);
 
 messageSchema.method(
   'toDTO',

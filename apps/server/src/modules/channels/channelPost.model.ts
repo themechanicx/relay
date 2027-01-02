@@ -80,6 +80,7 @@ const channelPostSchema = new Schema<IChannelPost, ChannelPostModel>(
 );
 
 channelPostSchema.index({ channelId: 1, createdAt: -1 });
+channelPostSchema.index({ mediaKey: 1 }, { sparse: true });
 
 export const ChannelPost: ChannelPostModel =
   (mongoose.models.ChannelPost as ChannelPostModel | undefined) ??

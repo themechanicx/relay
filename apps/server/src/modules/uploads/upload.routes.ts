@@ -4,6 +4,7 @@ import type { Redis } from 'ioredis';
 import { asyncHandler, HttpError } from '../../lib/errors.js';
 import { rateLimit } from '../../lib/rateLimit.js';
 import {
+  getOrphanUploadTtlMs,
   isSafeInlineMime,
   isValidStorageKey,
   normalizeMime,
@@ -100,6 +101,8 @@ export function createUploadRouter({ redis, requireAuth, storage }: UploadRouter
         throw new HttpError(409, 'CONFLICT', 'Upload key has already been written');
       }
 
+      await storage.assertQuotaAvailable(ownerId, req.body.length);
+
       await UploadBlob.create({
         key,
         mime,
@@ -107,6 +110,8 @@ export function createUploadRouter({ redis, requireAuth, storage }: UploadRouter
         data: req.body,
         ownerId,
         fileName,
+        referencedAt: null,
+        expiresAt: new Date(Date.now() + getOrphanUploadTtlMs()),
       });
 
       res.status(200).json({ ok: true, key, size: req.body.length });

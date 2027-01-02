@@ -791,6 +791,9 @@ export function createConversationService({
     }
 
     await conv.save();
+    if (input.avatarKey && storage) {
+      await storage.markReferenced([input.avatarKey]).catch(() => undefined);
+    }
     if (prevAvatarToDelete && storage) {
       await storage.deleteKeys([prevAvatarToDelete]).catch(() => undefined);
     }
