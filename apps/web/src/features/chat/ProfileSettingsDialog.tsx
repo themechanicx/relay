@@ -1120,8 +1120,7 @@ export function ProfileSettingsDialog({
                     </span>
                     {(!nativeDiag.notificationsGranted ||
                       !nativeDiag.canFullScreen ||
-                      !nativeDiag.ignoringBatteryOpt ||
-                      !nativeDiag.canOverlay) &&
+                      !nativeDiag.ignoringBatteryOpt) &&
                     window.RelayNative?.openCallPermissionSettings ? (
                       <Button
                         type="button"
@@ -1140,7 +1139,6 @@ export function ProfileSettingsDialog({
                         ['Notifications', nativeDiag.notificationsGranted],
                         ['Full-Screen', nativeDiag.canFullScreen],
                         ['Battery Unrestricted', nativeDiag.ignoringBatteryOpt],
-                        ['Overlay', nativeDiag.canOverlay],
                       ] as const
                     ).map(([label, ok]) => (
                       <span

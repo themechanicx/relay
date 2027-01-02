@@ -437,22 +437,8 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
-        // Prompt once to exempt Relay from aggressive Doze killing the background call stream
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-            val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
-            val prefs = getSharedPreferences(RelayMessagingService.PREFS_NAME, Context.MODE_PRIVATE)
-            if (!pm.isIgnoringBatteryOptimizations(packageName) && !prefs.getBoolean("asked_battery_opt", false)) {
-                prefs.edit().putBoolean("asked_battery_opt", true).apply()
-                try {
-                    startActivity(
-                        Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
-                            data = Uri.parse("package:$packageName")
-                        }
-                    )
-                } catch (_: Throwable) {
-                }
-            }
-        }
+        // Note: Battery optimization exemption is no longer auto-prompted on first launch.
+        // Users can opt in explicitly via Settings -> Call Permissions (openCallPermissionSettings).
     }
 
     override fun onResume() {
@@ -756,11 +742,6 @@ class MainActivity : AppCompatActivity() {
             } else {
                 true
             }
-            val canOverlay = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                Settings.canDrawOverlays(this@MainActivity)
-            } else {
-                true
-            }
             val ignoringBatteryOpt = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
                 pm.isIgnoringBatteryOptimizations(packageName)
             } else {
@@ -772,7 +753,9 @@ class MainActivity : AppCompatActivity() {
                 put("hasToken", hasToken)
                 put("notificationsGranted", notificationsGranted)
                 put("canFullScreen", canFullScreen)
-                put("canOverlay", canOverlay)
+                // SYSTEM_ALERT_WINDOW removed; incoming calls use NotificationCompat.CallStyle + full-screen intent.
+                // Keep true for backward compatibility with cached web clients expecting this field.
+                put("canOverlay", true)
                 put("ignoringBatteryOpt", ignoringBatteryOpt)
                 put("lastError", RelayBackgroundService.lastError)
                 put("lastConnectedAt", RelayBackgroundService.lastConnectedAt)
@@ -792,10 +775,6 @@ class MainActivity : AppCompatActivity() {
                         }
                     Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && !pm.isIgnoringBatteryOptimizations(packageName) ->
                         Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
-                            data = Uri.parse("package:$packageName")
-                        }
-                    Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && !Settings.canDrawOverlays(this@MainActivity) ->
-                        Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION).apply {
                             data = Uri.parse("package:$packageName")
                         }
                     else ->

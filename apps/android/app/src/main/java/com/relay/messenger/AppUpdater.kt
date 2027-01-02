@@ -17,16 +17,25 @@ import java.net.URL
 import java.security.MessageDigest
 import java.util.concurrent.atomic.AtomicBoolean
 
+internal object AppUpdaterPolicy {
+    private val ALLOWED_APK_PREFIXES = listOf(
+        "https://github.com/themechanicx/allgood/releases/"
+    )
+
+    fun isAllowedApkUrl(url: String): Boolean {
+        val trimmed = url.trim()
+        return trimmed.startsWith("https://") && ALLOWED_APK_PREFIXES.any { trimmed.startsWith(it) }
+    }
+}
+
 object AppUpdater {
     private const val PREFS_NAME = "relay_updater_prefs"
     private const val KEY_CACHED_VERSION_CODE = "cached_version_code"
     private const val KEY_CACHED_SHA256 = "cached_sha256"
     private const val MANIFEST_URL = "https://allgood-chat.vercel.app/app-version"
-    private val ALLOWED_APK_PREFIXES = listOf(
-        "https://github.com/themechanicx/allgood/releases/",
-        "https://github.com/themechanicx/relay/releases/"
-    )
     private const val UPDATES_DIR_NAME = "updates"
+
+    internal fun isAllowedApkUrl(url: String): Boolean = AppUpdaterPolicy.isAllowedApkUrl(url)
     private const val APK_FILE_NAME = "relay-update.apk"
     private const val TMP_FILE_NAME = "relay-update.apk.tmp"
     private const val MAX_APK_BYTES = 200L * 1024L * 1024L
@@ -188,7 +197,7 @@ object AppUpdater {
                     remoteCode <= 0 ||
                     remoteVersion.isBlank() ||
                     remoteVersion.length > 32 ||
-                    !ALLOWED_APK_PREFIXES.any { remoteUrl.startsWith(it) } ||
+                    !isAllowedApkUrl(remoteUrl) ||
                     !SHA256_REGEX.matches(remoteSha) ||
                     remoteSize !in MIN_APK_BYTES..MAX_APK_BYTES
                 ) {
