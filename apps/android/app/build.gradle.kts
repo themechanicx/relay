@@ -89,4 +89,5 @@ dependencies {
     implementation("androidx.webkit:webkit:1.12.1")
     implementation(platform("com.google.firebase:firebase-bom:33.7.0"))
     implementation("com.google.firebase:firebase-messaging-ktx")
+    testImplementation("junit:junit:4.13.2")
 }

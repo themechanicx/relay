@@ -102,7 +102,7 @@ class MainActivity : AppCompatActivity() {
             settings.databaseEnabled = true
             settings.mediaPlaybackRequiresUserGesture = false
             settings.allowFileAccess = false
-            settings.allowContentAccess = true
+            settings.allowContentAccess = false
             settings.cacheMode = WebSettings.LOAD_DEFAULT
             settings.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
             settings.userAgentString = "${settings.userAgentString} AllGoodAndroid/1.2"
@@ -118,15 +118,7 @@ class MainActivity : AppCompatActivity() {
                 override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
                     val uri = request?.url ?: return false
                     val scheme = uri.scheme?.lowercase().orEmpty()
-                    val host = uri.host.orEmpty().lowercase()
-                    if (scheme == "https" && (
-                            host == "allgood-chat.vercel.app" ||
-                                host == "relay-two-woad.vercel.app" ||
-                                host == "relay-server-dq37.onrender.com" ||
-                                host.endsWith(".google.com") ||
-                                host.endsWith(".googleapis.com")
-                            )
-                    ) {
+                    if (OriginSecurity.shouldKeepInWebView(uri.toString())) {
                         return false
                     }
                     if (scheme == "https" || scheme == "http" || scheme == "mailto" || scheme == "tel" || scheme == "sms") {
@@ -278,8 +270,9 @@ class MainActivity : AppCompatActivity() {
         }
 
         val navUrl = intent.getStringExtra(EXTRA_NAV_URL)
-        if (!navUrl.isNullOrBlank() && navUrl.startsWith("https://relay-two-woad.vercel.app/")) {
-            return navUrl
+        val safeNavUrl = OriginSecurity.sanitizeNavUrl(navUrl)
+        if (safeNavUrl != null) {
+            return safeNavUrl
         }
 
         if (intent.action == Intent.ACTION_SEND || intent.action == Intent.ACTION_SEND_MULTIPLE) {
@@ -374,20 +367,9 @@ class MainActivity : AppCompatActivity() {
         return null
     }
 
-    private fun extractOrigin(rawUrl: String?): String {
-        if (rawUrl.isNullOrBlank()) return ""
-        return try {
-            val u = Uri.parse(rawUrl)
-            val scheme = u.scheme?.lowercase() ?: return ""
-            val host = u.host?.lowercase() ?: return ""
-            val portPart = if (u.port != -1 && u.port != 443 && u.port != 80) ":${u.port}" else ""
-            "$scheme://$host$portPart"
-        } catch (_: Throwable) {
-            ""
-        }
-    }
+    private fun extractOrigin(rawUrl: String?): String = OriginSecurity.extractOrigin(rawUrl)
 
-    private fun isTrustedRelayOrigin(): Boolean = currentPageOrigin == RELAY_ORIGIN
+    private fun isTrustedRelayOrigin(): Boolean = OriginSecurity.isBridgeCallAllowed(currentPageOrigin)
 
     private fun deliverPendingShareToJs() {
         val raw = pendingShareJson
@@ -799,6 +781,7 @@ class MainActivity : AppCompatActivity() {
 
         @JavascriptInterface
         fun openCallPermissionSettings() {
+            if (!isTrustedRelayOrigin()) return
             runOnUiThread {
                 val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
                 val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
@@ -829,6 +812,7 @@ class MainActivity : AppCompatActivity() {
 
         @JavascriptInterface
         fun triggerTestIncomingCall() {
+            if (!isTrustedRelayOrigin()) return
             IncomingCallManager.startIncomingCall(
                 context = applicationContext,
                 callId = "test-${System.currentTimeMillis()}",
@@ -843,11 +827,13 @@ class MainActivity : AppCompatActivity() {
 
         @JavascriptInterface
         fun dismissIncomingCall(callId: String) {
+            if (!isTrustedRelayOrigin()) return
             IncomingCallManager.markHandledAndStop(applicationContext, callId.trim())
         }
 
         @JavascriptInterface
         fun startGoogleSignIn(mode: String) {
+            if (!isTrustedRelayOrigin()) return
             val safeMode = if (mode == "merge") "merge" else "login"
             val url = Uri.parse("$RELAY_ORIGIN/auth/native-google?mode=$safeMode")
             runOnUiThread {
@@ -880,6 +866,7 @@ class MainActivity : AppCompatActivity() {
 
         @JavascriptInterface
         fun triggerDelayedTestCall(delayMs: Int) {
+            if (!isTrustedRelayOrigin()) return
             val safeDelay = delayMs.coerceIn(0, 15_000).toLong()
             Handler(Looper.getMainLooper()).postDelayed({
                 IncomingCallManager.startIncomingCall(
@@ -953,10 +940,9 @@ class MainActivity : AppCompatActivity() {
     }
 
     companion object {
-        const val RELAY_ORIGIN = "https://allgood-chat.vercel.app"
-        const val LEGACY_RELAY_ORIGIN = "https://relay-two-woad.vercel.app"
-        val TRUSTED_ORIGINS = setOf(RELAY_ORIGIN, LEGACY_RELAY_ORIGIN)
-        const val RELAY_START_URL = "$RELAY_ORIGIN/chat"
+        const val RELAY_ORIGIN = OriginSecurity.CANONICAL_ORIGIN
+        val TRUSTED_ORIGINS = setOf(RELAY_ORIGIN)
+        const val RELAY_START_URL = OriginSecurity.START_URL
         const val EXTRA_NAV_URL = "extra_nav_url"
         const val EXTRA_ANSWER_CALL_ID = "extra_answer_call_id"
 
@@ -964,13 +950,7 @@ class MainActivity : AppCompatActivity() {
         var isInForeground: Boolean = false
 
         fun createAnswerIntent(context: Context, callId: String, convId: String): Intent {
-            val encodedCall = URLEncoder.encode(callId, "UTF-8")
-            val encodedConv = URLEncoder.encode(convId, "UTF-8")
-            val targetUrl = if (convId.isNotBlank()) {
-                "$RELAY_ORIGIN/chat/$encodedConv?incomingCall=$encodedCall&autoAnswer=1"
-            } else {
-                "$RELAY_ORIGIN/chat?incomingCall=$encodedCall&autoAnswer=1"
-            }
+            val targetUrl = OriginSecurity.buildAnswerCallUrl(callId, convId)
             return Intent(context, MainActivity::class.java).apply {
                 flags = Intent.FLAG_ACTIVITY_NEW_TASK or
                     Intent.FLAG_ACTIVITY_SINGLE_TOP or
