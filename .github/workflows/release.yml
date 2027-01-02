@@ -270,23 +270,23 @@ jobs:
             'desktop/dist/AllGood-Windows-Setup.exe',
             'desktop/dist/AllGood-Windows-Portable.exe'
           )
-          $args = @{
+          $verifyParams = @{
             Paths = $exes
             WriteStatusFile = 'desktop/release-assets/windows-signing-status.json'
           }
           if (-not [string]::IsNullOrWhiteSpace($env:WIN_CSC_LINK)) {
-            $args.RequireValid = $true
-            $args.RequireTimestamp = $true
+            $verifyParams.RequireValid = $true
+            $verifyParams.RequireTimestamp = $true
             if (-not [string]::IsNullOrWhiteSpace($env:WIN_EXPECTED_PUBLISHER)) {
-              $args.ExpectedPublisher = $env:WIN_EXPECTED_PUBLISHER
+              $verifyParams.ExpectedPublisher = $env:WIN_EXPECTED_PUBLISHER
             }
             if (-not [string]::IsNullOrWhiteSpace($env:WIN_EXPECTED_ISSUER)) {
-              $args.ExpectedIssuer = $env:WIN_EXPECTED_ISSUER
+              $verifyParams.ExpectedIssuer = $env:WIN_EXPECTED_ISSUER
             }
           } else {
-            $args.AllowUnsignedDev = $true
+            $verifyParams.AllowUnsignedDev = $true
           }
-          & ./scripts/release/verify-windows-signature.ps1 @args
+          & ./scripts/release/verify-windows-signature.ps1 @verifyParams
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Build ${{ matrix.artifact }} (macOS / Linux)
