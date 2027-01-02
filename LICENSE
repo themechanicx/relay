@@ -1,29 +1,16 @@
-ALLGOOD PROPRIETARY LICENSE — DRAFT (PENDING COPYRIGHT OWNER CONFIRMATION)
+ALLGOOD PROPRIETARY LICENSE
 
-Status: DRAFT — OWNER APPROVAL REQUIRED BEFORE PUBLICATION
 Repository: https://github.com/themechanicx/allgood
-Copyright (c) 2027 [COPYRIGHT OWNER LEGAL NAME / ENTITY — CONFIRM BEFORE PUBLICATION] (AllGood)
+Copyright (c) 2027 Mohidul Alom Laskar (AllGood)
 All rights reserved.
-
--------------------------------------------------------------------------------
-IMPORTANT NOTICE
--------------------------------------------------------------------------------
-This repository currently contains no prior open-source licensing grant.
-Accordingly, this draft defaults to proprietary ("All Rights Reserved")
-terms strictly for AllGood-owned source code, documentation, branding, icons,
-and original media assets until the copyright owner explicitly confirms the
-owner legal name/entity above or replaces this file with an approved license.
-
-Do NOT assume this project is MIT, Apache-2.0, GPL, or another OSI-approved
-open-source license unless and until the copyright owner executes that change.
 
 -------------------------------------------------------------------------------
 1. OWNERSHIP & GRANT
 -------------------------------------------------------------------------------
 Subject to Section 2 (Third-Party Components), all rights, title, and interest
 in and to the original AllGood source code, architecture, brand assets, logos,
-sounds, and documentation (collectively, the "Software") are reserved by the
-copyright owner listed above.
+sounds, and documentation (collectively, the "Software") are reserved by
+Mohidul Alom Laskar (AllGood).
 
 No license is granted to copy, modify, merge, publish, distribute, sublicense,
 create derivative works from, or sell copies of the Software without prior
@@ -59,5 +46,5 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 -------------------------------------------------------------------------------
 If the copyright owner chooses to pursue free OSS code signing (SignPath
 Foundation), IzzyOnDroid, F-Droid, or Flathub distribution, the owner must
-explicitly select and commit an OSI-approved license (replacing this draft)
+explicitly select and commit an OSI-approved license (replacing this file)
 and confirm contributor rights to all AllGood-owned files.

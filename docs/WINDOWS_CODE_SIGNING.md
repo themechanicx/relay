@@ -126,7 +126,7 @@ Get-AuthenticodeSignature desktop\dist\AllGood-Windows-Setup.exe, desktop\dist\A
 
 - **SignPath Foundation (₹0 / $0):** Provides free publicly trusted Authenticode signing for qualifying open-source projects (<https://signpath.org/about/>).
   - **Current blockers for AllGood:**
-    1. Replace the proprietary [`LICENSE`](../LICENSE) draft with an **OSI-approved open-source license** (owner decision required).
+    1. Replace the proprietary [`LICENSE`](../LICENSE) (`Copyright (c) 2027 Mohidul Alom Laskar (AllGood)`) with an **OSI-approved open-source license** (owner decision required).
     2. Publish a clear code-signing policy naming repository owners/approvers and committing to transparent, malicious-free builds.
     3. Keep `themechanicx/allgood` public and built strictly via reproducible GitHub Actions workflows.
 - **Proprietary software:** There is **no** legitimate free publicly trusted Authenticode certificate program for closed-source/proprietary Windows apps. Do **not** use self-signed certificates as a substitute for public trust.

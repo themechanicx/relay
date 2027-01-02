@@ -16,7 +16,7 @@ This runbook documents the ₹0 cross-platform release security architecture imp
 | GitHub Artifact Provenance (`actions/attest-build-provenance@v4.2.2`) | **CI-READY** | Pinned to SHA `4d101475d8b20a2381f78447822ac1eab6504dd8`, least-privilege permissions, separate verification job. Actual attestation generated only during real CI tag run. |
 | Keyless Cosign OIDC (`sigstore/cosign-installer@v4.1.4`) | **CI-READY** | Pinned to SHA `881c63bd87e38389154debd8331404ce7ca8a3ab`, signs `SHA256SUMS.txt` -> `SHA256SUMS.txt.sigstore.json`, verified in separate job against exact workflow & tag ref identity. |
 | WinGet hash sync script & stale-hash guard | **COMPLETE** | `sync-winget-manifest.mjs` + `winget validate` pass; final `InstallerSha256` awaits published `v1.2.3` CI release. |
-| Root `LICENSE` draft & `THIRD_PARTY_NOTICES.md` | **OWNER-DEPENDENT** | Actual dependency inventory generated (`docs/compliance/license-inventory.json`); proprietary `LICENSE` draft awaits copyright owner legal name confirmation (or explicit OSI license choice). |
+| Root `LICENSE` & `THIRD_PARTY_NOTICES.md` | **COMPLETE** | Proprietary root `LICENSE` confirmed (`Copyright (c) 2027 Mohidul Alom Laskar (AllGood)`, All Rights Reserved); actual dependency inventory generated (`docs/compliance/license-inventory.json`). |
 | Automated release-security test suite | **COMPLETE** | `pnpm test:release-security` covers Cosign policy, Sigstore bundle schema, SHA pinning, checksums, Android verifier, Windows verifier, WinGet guard, license inventory, and version parity. |
 
 ---
@@ -105,6 +105,6 @@ node scripts/compliance/generate-license-inventory.mjs --check
 
 ## Remaining Owner Decisions / External Dependencies
 
-1. **Root `LICENSE` confirmation:** Confirm the copyright owner legal name in [`LICENSE`](../LICENSE) (or explicitly replace the proprietary draft with an OSI-approved license).
+1. **Root `LICENSE` (Complete — Proprietary):** Confirmed `Copyright (c) 2027 Mohidul Alom Laskar (AllGood)` in [`LICENSE`](../LICENSE). Replace with an OSI-approved license only if you later decide to pursue SignPath Foundation, IzzyOnDroid, or Flathub.
 2. **Windows Authenticode certificate:** Supply `WIN_CSC_LINK`, `WIN_CSC_KEY_PASSWORD`, and optionally `vars.WIN_EXPECTED_PUBLISHER` in GitHub Secrets/Variables (or apply to SignPath Foundation after adopting an OSI license).
 3. **Publish `v1.2.3` when ready:** Push `main` and annotated tag `v1.2.3` to execute `.github/workflows/release.yml`, generate real provenance attestations + Cosign bundle, and run `sync-winget-manifest.mjs --from-release v1.2.3 --validate`.

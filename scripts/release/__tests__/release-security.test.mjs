@@ -557,10 +557,11 @@ test('WinGet sync updates manifest deterministically and guard rejects local/sta
   );
 });
 
-test('License draft, third-party notices, and version parity across platforms are consistent', () => {
+test('License, third-party notices, and version parity across platforms are consistent', () => {
   const licenseText = readFileSync(path.join(ROOT_DIR, 'LICENSE'), 'utf8');
-  assert.match(licenseText, /DRAFT — OWNER APPROVAL REQUIRED/);
-  assert.match(licenseText, /\[COPYRIGHT OWNER LEGAL NAME \/ ENTITY/);
+  assert.match(licenseText, /Copyright \(c\) 2027 Mohidul Alom Laskar \(AllGood\)/);
+  assert.doesNotMatch(licenseText, /DRAFT — OWNER APPROVAL REQUIRED/);
+  assert.doesNotMatch(licenseText, /\[COPYRIGHT OWNER LEGAL NAME/);
   assert.match(licenseText, /THIRD_PARTY_NOTICES\.md/);
 
   assert.equal(classifyLicense('MIT'), 'permissive');

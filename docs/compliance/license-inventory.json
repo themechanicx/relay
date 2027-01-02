@@ -2,7 +2,8 @@
   "schemaVersion": 1,
   "project": "allgood?",
   "repository": "https://github.com/themechanicx/allgood",
-  "rootLicenseStatus": "DRAFT_PROPRIETARY_PENDING_OWNER_CONFIRMATION",
+  "copyrightOwner": "Mohidul Alom Laskar (AllGood)",
+  "rootLicenseStatus": "CONFIRMED_PROPRIETARY_ALL_RIGHTS_RESERVED",
   "summary": {
     "overall": {
       "total": 899,

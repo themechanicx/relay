@@ -3,7 +3,7 @@
 This file is generated automatically by [`scripts/compliance/generate-license-inventory.mjs`](scripts/compliance/generate-license-inventory.mjs) from actual installed workspace packages and manifests.
 
 ## Ownership Separation
-- **AllGood-owned code and brand assets:** Covered by the root [`LICENSE`](LICENSE) draft (proprietary, pending explicit copyright owner confirmation). AllGood makes **no** claim of exclusive ownership over any third-party component listed below.
+- **AllGood-owned code and brand assets:** Covered by the root [`LICENSE`](LICENSE) (Proprietary, Copyright (c) 2027 Mohidul Alom Laskar (AllGood), All Rights Reserved). AllGood makes **no** claim of exclusive ownership over any third-party component listed below.
 - **Third-party code, SDKs, fonts, and icons:** Remain the property of their respective copyright holders and are licensed strictly under their upstream license terms.
 
 ## Summary
