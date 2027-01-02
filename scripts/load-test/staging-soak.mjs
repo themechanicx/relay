@@ -955,6 +955,7 @@ async function main() {
 
       const { socket: sockARestarted } = await connectSocket(nodeA, failPair.a.token, failPair.a.ip);
       sockets.push(sockARestarted);
+      await new Promise((r) => setTimeout(r, 300));
       const postRestartCid = crypto.randomUUID();
       const postRestartMsgP = new Promise((resolve, reject) => {
         const timer = setTimeout(() => reject(new Error('Post-restart message timeout')), 8_000);

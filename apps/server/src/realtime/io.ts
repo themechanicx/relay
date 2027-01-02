@@ -252,7 +252,9 @@ export function createIO(httpServer: http.Server, deps: CreateIODeps): AppServer
 }
 
 export async function closeIO(io: AppServer): Promise<void> {
-  io.disconnectSockets(true);
+  // Use `.local` so shutting down one replica never broadcasts REMOTE_DISCONNECT
+  // across Redis Pub/Sub to clients connected to healthy sibling replicas.
+  io.local.disconnectSockets(true);
   await new Promise<void>((resolve, reject) => {
     io.close((err) => {
       if (err && (err as NodeJS.ErrnoException).code !== 'ERR_SERVER_NOT_RUNNING') {
